@@ -59,9 +59,13 @@ class TOConfig:
     stance_dip: float = 0.004
 
     # ================= 质心 / 默认站立姿态 =================
-    # 默认站立: 每腿 hip=0, thigh=0.8, calf=-1.5; z_stand ≈ -FK(q_stand).z
-    z_body: float = 0.30          # 小跑时质心高度
-    z_stand: float = 0.3113       # 由 q_stand=[0,0.8,-1.5] 的 FK 高度
+    # 足端碰撞球半径 (go2.xml foot geom size=0.022); 触地时足端 frame z = foot_radius
+    foot_radius: float = 0.022
+
+    # 默认站立: 每腿 hip=0, thigh=0.8, calf=-1.5
+    # z_stand = foot_radius - FK(q_stand).z  (足端球心离地 foot_radius)
+    z_body: float = 0.322         # 小跑质心高度 (= 原 0.30 + foot_radius)
+    z_stand: float = 0.3333       # foot_radius + 0.3113
     q_stand: np.ndarray = field(default_factory=lambda: np.array([0.0, 0.8, -1.5]))
     T_settle: float = 0.70        # 结束后归位到默认站立的时长 (≤ t_stand1)
     T_startup: float = 0.50       # 站立→小跑平滑过渡时长 (消除第一步突变)
@@ -345,6 +349,7 @@ class TOConfig:
                 step_off = (vc / self.v_cruise) * self.stroke_eff
 
         # 起步第一次触地(及更早)不加步进, 与站立足位连续, 避免 t_trot0 处跳变
+        z = self.foot_radius  # 触地: 足端球心高度 = 半径
         if t_td <= self.t_trot0 + 1e-9:
-            return np.array([foot_xy[0], foot_xy[1], 0.0])
-        return np.array([*(foot_xy + step_off), 0.0])
+            return np.array([foot_xy[0], foot_xy[1], z])
+        return np.array([*(foot_xy + step_off), z])

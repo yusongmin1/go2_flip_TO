@@ -113,7 +113,8 @@ cp /home/zju/TO/datasets/*.txt /home/zju/My_unitree_go2_gym/datasets/mocap_motio
 ## 默认站立姿态
 
 - 关节：每腿 `[hip, thigh, calf] = [0.0, 0.8, -1.5]` rad  
-- 基座高度：约 `0.311 m`（由 FK 决定）
+- 足端半径：`foot_radius = 0.022 m`（`go2.xml` foot geom）；触地时足端 frame 在 `z=0.022`  
+- 基座高度：约 `0.333 m`（`foot_radius - FK(q_stand).z`）
 
 ## 播放器按键
 

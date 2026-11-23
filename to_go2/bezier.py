@@ -39,7 +39,8 @@ def swing_foot_world(t, leg, cfg):
     _, s = cfg.swing_phase(t, leg)
     xy0, xy1 = p0[:2], p1[:2]
     xy = bezier(s, np.array([xy0, xy0, xy1, xy1]))
-    z = bezier(s, swing_z_ctrl(cfg.swing_apex)[:, None])[0]
+    # 摆动高度相对触地球心高度 foot_radius
+    z = cfg.foot_radius + bezier(s, swing_z_ctrl(cfg.swing_apex)[:, None])[0]
     return np.array([xy[0], xy[1], z])
 
 
@@ -61,12 +62,13 @@ def stand_foot_world(t, leg, cfg):
     起始: home 默认足位
     结束: 先冻结末锚点 (trajgen 再平滑归位到 home)
     """
+    z = cfg.foot_radius
     if t < cfg.t_trot0:
         xy = _default_stand_foot_xy(t, leg, cfg)
-        return np.array([xy[0], xy[1], 0.0])
+        return np.array([xy[0], xy[1], z])
     t_td = cfg.last_touchdown(cfg.t_trot1 - 1e-6, leg)
     p_anchor = cfg.foot_anchor(t_td, leg)
-    return np.array([p_anchor[0], p_anchor[1], 0.0])
+    return np.array([p_anchor[0], p_anchor[1], z])
 
 
 def foot_world(t, leg, cfg):

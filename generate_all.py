@@ -94,7 +94,10 @@ def write_stand_2s(path, duration=2.0):
     dq = np.zeros(12)
     base = np.array([0.0, 0.0, cfg.z_stand])
     quat = rot_to_quat(np.eye(3))
+    # base_z = foot_radius - FK_z => feet_world.z = foot_radius
     feet = np.array([base + cfg.stand_foot_body(lg) for lg in cfg.leg_order])
+    for i in range(4):
+        feet[i, 2] = cfg.foot_radius
     contact = np.ones(4)
     forces = np.zeros(12)
     forces[2::3] = cfg.mass * 9.81 / 4.0

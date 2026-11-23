@@ -101,22 +101,37 @@ def trim_traj(d, trim=TRIM):
     return out, True
 
 
+def write_amp_json(path, frames, dt, motion_weight=0.5):
+    """按 gym mocap 风格写出: 每个 Frame 单独一行横排, 定宽对齐列"""
+    # 定宽保证竖列对齐: 符号位 + 整数位 + '.' + 6 位小数
+    # 例: " -0.045742" / "  5.713864" / "-12.345678"
+    max_abs = max((abs(float(v)) for row in frames for v in row), default=1.0)
+    int_digits = max(1, len(str(int(max_abs))))
+    width = 1 + int_digits + 1 + 6  # sign + int + dot + decimals
+    fmt = f"{{:{width}.6f}}"
+
+    with open(path, "w") as f:
+        f.write("{\n")
+        f.write('  "LoopMode": "Wrap",\n')
+        f.write(f'  "FrameDuration": {dt:.2f},\n')
+        f.write('  "EnableCycleOffsetPosition": true,\n')
+        f.write('  "EnableCycleOffsetRotation": true,\n')
+        f.write(f'  "MotionWeight": {motion_weight},\n')
+        f.write('  "Frames": [\n')
+        n = len(frames)
+        for i, row in enumerate(frames):
+            body = ", ".join(fmt.format(float(v)) for v in row)
+            comma = "," if i < n - 1 else ""
+            f.write(f"    [{body}]{comma}\n")
+        f.write("  ]\n")
+        f.write("}\n")
+
+
 def convert_one(src_path, out_path):
     d = load_txt(src_path)
     d, trimmed = trim_traj(d)
     frames, dt = to_amp_frames(d)
-    # 若原始不是精确 50Hz, 仍写实际 dt; 我们的轨迹是 0.02
-    motion = {
-        "LoopMode": "Wrap",
-        "FrameDuration": float(f"{dt:.6f}"),
-        "EnableCycleOffsetPosition": True,
-        "EnableCycleOffsetRotation": True,
-        "MotionWeight": 0.5,
-        "Frames": frames,
-    }
-    with open(out_path, "w") as f:
-        json.dump(motion, f, indent=2)
-        f.write("\n")
+    write_amp_json(out_path, frames, dt)
     dur = (len(frames) - 1) * dt
     return len(frames), dur, trimmed, dt
 

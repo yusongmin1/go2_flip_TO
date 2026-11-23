@@ -114,7 +114,7 @@ class TrajGenerator:
                 p_bez = foot_world(t, leg, cfg)
                 # 足端也从站立足位平滑接到贝塞尔, 双保险
                 self.feet[k, i] = feet0[i] * (1 - sm) + p_bez * sm
-                self.feet[k, i, 2] = max(0.0, self.feet[k, i, 2])
+                self.feet[k, i, 2] = max(cfg.foot_radius, self.feet[k, i, 2])
             # 用插值后的基座+足端重解 IK, 保证运动学一致 (覆盖纯关节 lerp)
             # 过渡前半用 lerp q 更稳, 后半用 IK; 这里统一 IK
             w, x, y, z = self.quat[k]
@@ -164,14 +164,14 @@ class TrajGenerator:
         feet_tgt = np.zeros((4, 3))
         for i, lg in enumerate(cfg.leg_order):
             feet_tgt[i, :2] = base_xy_tgt + R2 @ pb[lg][:2]
-            feet_tgt[i, 2] = 0.0
+            feet_tgt[i, 2] = cfg.foot_radius
 
         quat_tgt = rot_to_quat(Rwb_f)
         # 统一 quat 符号与起点连续
         if np.dot(quat_tgt, self.quat[k0]) < 0:
             quat_tgt = -quat_tgt
 
-        lift = 0.025  # 归位时微抬脚
+        lift = 0.025  # 归位时相对触地高度微抬
         for k in range(k0, N + 1):
             t = ts[k]
             s = float(np.clip((t - cfg.t_trot1) / T_set, 0.0, 1.0))
@@ -180,16 +180,15 @@ class TrajGenerator:
             self.base[k] = base0 * (1 - sm) + base_tgt * sm
             self.quat[k] = self._slerp(self.quat[k0], quat_tgt, sm)
             Rwb = rpy_to_rot(np.array([0.0, 0.0, yaw_f]))  # settle 过程滚俯为 0
-            # 足端: 平面插值 + 中段抬脚
-            z_up = lift * np.sin(np.pi * sm) ** 2
+            # 足端: 平面插值 + 中段抬脚 (相对 foot_radius)
+            z_up = cfg.foot_radius + lift * np.sin(np.pi * sm) ** 2
             for i in range(4):
                 xy = anchors[i, :2] * (1 - sm) + feet_tgt[i, :2] * sm
                 self.feet[k, i] = np.array([xy[0], xy[1], z_up])
                 p_b = Rwb.T @ (self.feet[k, i] - self.base[k])
                 self.q[k, 3 * i:3 * i + 3] = leg_ik(p_b, cfg.leg_order[i], cfg)
-            # 接触: 抬脚中段视为短时离地(对角可仍记 1, 这里全 1 简化; z>1cm 标 0)
             if k < N:
-                self.C[k] = np.array([0.0 if z_up > 0.01 else 1.0] * 4)
+                self.C[k] = np.array([0.0 if (z_up - cfg.foot_radius) > 0.01 else 1.0] * 4)
 
         # settle 结束后锁死 home
         for k in range(k0, N + 1):
