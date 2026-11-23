@@ -78,6 +78,42 @@ def main():
         shutil.copy2(src, legacy)
         print(f"\nalso copied forward_v0.6 -> {legacy}")
 
+    # 默认关节站立 2s
+    stand_path = os.path.join(out_dir, "go2_stand_2s.txt")
+    write_stand_2s(stand_path)
+    print(f"saved {stand_path}")
+
+
+def write_stand_2s(path, duration=2.0):
+    import numpy as np
+    from to_go2.kinematics import rot_to_quat
+    cfg = TOConfig()
+    dt = cfg.dt
+    ts = np.arange(0.0, duration + 1e-9, dt)
+    q = np.tile(cfg.q_stand, 4)
+    dq = np.zeros(12)
+    base = np.array([0.0, 0.0, cfg.z_stand])
+    quat = rot_to_quat(np.eye(3))
+    feet = np.array([base + cfg.stand_foot_body(lg) for lg in cfg.leg_order])
+    contact = np.ones(4)
+    forces = np.zeros(12)
+    forces[2::3] = cfg.mass * 9.81 / 4.0
+    lines = [
+        "# Unitree Go2 stand trajectory (default joint pose)",
+        f"# pattern=stand duration={duration}s q_stand={cfg.q_stand.tolist()} z_stand={cfg.z_stand}",
+        f"# dt={dt}",
+        "# columns: t | base_x base_y base_z | quat_wxyz(4) | q12 | dq12 | foot_world(4x3) | contact(4) | force12",
+    ]
+    for t in ts:
+        row = [t, *base, *quat, *q, *dq]
+        for i in range(4):
+            row += list(feet[i])
+        row += list(contact)
+        row += list(forces)
+        lines.append(" ".join(f"{v:.6f}" for v in row))
+    with open(path, "w") as f:
+        f.write("\n".join(lines) + "\n")
+
 
 if __name__ == "__main__":
     main()

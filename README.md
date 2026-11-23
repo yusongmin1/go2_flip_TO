@@ -1,0 +1,140 @@
+# Unitree Go2 Trajectory Optimization (TO)
+
+用轨迹优化 + 足端贝塞尔曲线生成 Go2 全向小跑 / 转弯 / 原地转参考轨迹，供 MuJoCo 运动学回放与 AMP 模仿学习使用。
+
+## 功能概览
+
+- **规划**：对角小跑，足端世界系锚定（支撑零滑移）+ 质心参考 / 力分配
+- **动作**：前进 / 后退 / 左右横移 / 斜向 / 圆弧转弯 / 原地转向 / 站立
+- **速度档**：一般 `0.3 / 0.6 / 1.0 m/s`；横移 `0.3 / 0.5 / 0.6 m/s`（绝对巡航速度）
+- **起止**：默认站立关节 `[0, 0.8, -1.5]`，起步平滑过渡，结束归位站立
+- **AMP 导出**：与 `My_unitree_go2_gym/datasets` 相同的 mocap JSON 格式，**50 Hz**
+
+## 目录结构
+
+```
+TO/
+├── to_go2/                 # 规划核心 (config / bezier / IK / centroidal / trajgen)
+├── models/                 # MuJoCo 场景 (引用本地 Go2 XML)
+├── trajectories/           # 原始 TO 轨迹 (.txt, 50 Hz)
+├── datasets/               # AMP 格式 mocap (掐头去尾后导出)
+├── results/dq_plots/       # 关节速度曲线
+├── generate_all.py         # 生成全部 TO 轨迹
+├── convert_amp_dataset.py  # TO → AMP JSON
+├── play_mujoco.py          # 播放原始 TO 轨迹
+├── play_amp_mujoco.py      # 播放 AMP 数据集
+└── plot_dq.py              # 绘制关节速度
+```
+
+## 环境依赖
+
+- Python 3, `numpy`, `scipy`, `mujoco`, `matplotlib`
+- 本地 Go2 模型：`/home/zju/My_unitree_go2_gym/resources/robots/go2/go2/go2.xml`
+
+## 快速开始
+
+```bash
+cd /home/zju/TO
+
+# 1) 生成全部 TO 轨迹
+python3 generate_all.py
+
+# 2) 播放原始轨迹 ([ / ] 切换, R 重播)
+python3 play_mujoco.py
+
+# 3) 转为 AMP 数据集 (头尾各去 1s, 50Hz)
+python3 convert_amp_dataset.py
+
+# 4) 播放 AMP 数据集
+python3 play_amp_mujoco.py
+
+# 5) 关节速度图
+python3 plot_dq.py
+```
+
+## 原始 TO 轨迹格式 (`trajectories/`)
+
+每行一个时刻（`#` 开头为注释），`dt = 0.02 s`（50 Hz）：
+
+| 字段 | 维数 | 说明 |
+|------|------|------|
+| t | 1 | 时间 |
+| base_pos | 3 | 基座位置 |
+| base_quat | 4 | 姿态 **wxyz** |
+| q | 12 | 关节角 FL/FR/RL/RR × (hip, thigh, calf) |
+| dq | 12 | 关节速度 |
+| feet | 12 | 足端世界坐标 4×3 |
+| contact | 4 | 1=支撑 |
+| forces | 12 | 接触力 |
+
+命名示例：`go2_trot_forward_v0.6.txt`，`go2_stand_2s.txt`
+
+## AMP 数据集格式 (`datasets/`)
+
+与 `My_unitree_go2_gym` 中 `mocap_motions_go2*` 一致的 JSON：
+
+```json
+{
+  "LoopMode": "Wrap",
+  "FrameDuration": 0.02,
+  "EnableCycleOffsetPosition": true,
+  "EnableCycleOffsetRotation": true,
+  "MotionWeight": 0.5,
+  "Frames": [ [ ... 49 floats ... ], ... ]
+}
+```
+
+每帧 **49 维**（`AMPLoader` 使用到 `joint_vel` 为止）：
+
+```
+root_pos(3) | root_rot_xyzw(4) | joint_pos(12) | foot_pos_local(12)
+| lin_vel(3) | ang_vel(3) | joint_vel(12)
+```
+
+注意：四元数为 Isaac 风格 **xyzw**（与 TO 原始的 wxyz 不同）。
+
+### 关于 50 Hz
+
+- TO 原始数据本身就是 **50 Hz**（`dt=0.02`）
+- `AMPLoader` 按文件里的 `FrameDuration` 计算时长与插值，**0.02 可以正常读取**
+- 仓库里部分旧 mocap 是 25 Hz（`FrameDuration=0.04`）；本项目导出统一为 50 Hz
+
+### 裁剪规则
+
+- 每条轨迹去掉开头 / 结尾各 **1 s**（去掉站立与加减速过渡）
+- 过短片段（如 `go2_stand_2s`）不裁剪，保留完整 2 s
+
+可直接拷到 gym 使用：
+
+```bash
+cp /home/zju/TO/datasets/*.txt /home/zju/My_unitree_go2_gym/datasets/mocap_motions_go2_new/
+```
+
+## 默认站立姿态
+
+- 关节：每腿 `[hip, thigh, calf] = [0.0, 0.8, -1.5]` rad  
+- 基座高度：约 `0.311 m`（由 FK 决定）
+
+## 播放器按键
+
+| 键 | 功能 |
+|----|------|
+| `[` | 上一个数据集 |
+| `]` | 下一个数据集 |
+| `R` | 当前轨迹重播 |
+
+（MuJoCo 默认也会用 `[`/`]` 切固定相机；播放器会强制保持自由相机。）
+
+## 主要参数 (`to_go2/config.py`)
+
+| 参数 | 含义 |
+|------|------|
+| `pattern` | 运动模式 |
+| `v_cmd` | 绝对巡航速度 (m/s) |
+| `T_cycle / T_swing / T_stance` | 步态周期与相时长 |
+| `q_stand / z_stand` | 默认站立 |
+| `T_startup / T_settle` | 起步过渡 / 结束归位时长 |
+
+## License
+
+仅供科研与内部使用；Go2 模型与资源遵循 Unitree / 原仓库许可。

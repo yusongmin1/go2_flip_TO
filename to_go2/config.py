@@ -59,10 +59,10 @@ class TOConfig:
     stance_dip: float = 0.004
 
     # ================= 质心 / 默认站立姿态 =================
-    # go2.xml keyframe "home": base_z≈0.27, 每腿 hip=0, thigh=0.9, calf=-1.8
+    # 默认站立: 每腿 hip=0, thigh=0.8, calf=-1.5; z_stand ≈ -FK(q_stand).z
     z_body: float = 0.30          # 小跑时质心高度
-    z_stand: float = 0.2648       # 默认站立基座高度 ≈ -FK(q_stand).z, 对齐 home
-    q_stand: np.ndarray = field(default_factory=lambda: np.array([0.0, 0.9, -1.8]))
+    z_stand: float = 0.3113       # 由 q_stand=[0,0.8,-1.5] 的 FK 高度
+    q_stand: np.ndarray = field(default_factory=lambda: np.array([0.0, 0.8, -1.5]))
     T_settle: float = 0.70        # 结束后归位到默认站立的时长 (≤ t_stand1)
     T_startup: float = 0.50       # 站立→小跑平滑过渡时长 (消除第一步突变)
 
