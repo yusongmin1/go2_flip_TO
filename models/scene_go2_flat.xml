@@ -1,0 +1,34 @@
+<mujoco model="go2 TO flat scene">
+  <!-- 引用本地 My_unitree_go2_gym 的 go2 模型（assets/ 为 mesh 资源软链接） -->
+  <include file="/home/zju/My_unitree_go2_gym/resources/robots/go2/go2/go2.xml"/>
+
+  <statistic center="0 0 0.5" extent="1.5"/>
+
+  <visual>
+    <headlight diffuse="0.6 0.6 0.6" ambient="0.3 0.3 0.3" specular="0 0 0"/>
+    <rgba haze="0.15 0.25 0.35 1"/>
+    <global azimuth="-130" elevation="-20"/>
+    <quality shadowsize="2048"/>
+  </visual>
+
+  <asset>
+    <texture type="skybox" builtin="gradient" rgb1="0.3 0.5 0.7" rgb2="0 0 0" width="512" height="3072"/>
+    <texture type="2d" name="groundplane" builtin="checker" mark="edge" rgb1="0.2 0.3 0.4" rgb2="0.1 0.2 0.3" markrgb="0.8 0.8 0.8" width="300" height="300"/>
+    <material name="groundplane" texture="groundplane" texuniform="true" texrepeat="40 40" reflectance="0.0"/>
+  </asset>
+
+  <worldbody>
+    <light pos="0 0 3" dir="0 0 -1" directional="true" specular="0 0 0"/>
+    <geom name="floor" type="plane" size="20 20 0.1" material="groundplane"/>
+    <!-- 行走距离标记：每 1m 一个红色小方块，从 1m 到 9m -->
+    <geom name="mark_1" type="box" size="0.03 0.5 0.005" pos="1.0 0 0.005" rgba="0.9 0.1 0.1 1"/>
+    <geom name="mark_2" type="box" size="0.03 0.5 0.005" pos="2.0 0 0.005" rgba="0.9 0.1 0.1 1"/>
+    <geom name="mark_3" type="box" size="0.03 0.5 0.005" pos="3.0 0 0.005" rgba="0.9 0.1 0.1 1"/>
+    <geom name="mark_4" type="box" size="0.03 0.5 0.005" pos="4.0 0 0.005" rgba="0.9 0.1 0.1 1"/>
+    <geom name="mark_5" type="box" size="0.03 0.5 0.005" pos="5.0 0 0.005" rgba="0.9 0.1 0.1 1"/>
+    <geom name="mark_6" type="box" size="0.03 0.5 0.005" pos="6.0 0 0.005" rgba="0.9 0.1 0.1 1"/>
+    <geom name="mark_7" type="box" size="0.03 0.5 0.005" pos="7.0 0 0.005" rgba="0.9 0.1 0.1 1"/>
+    <geom name="mark_8" type="box" size="0.03 0.5 0.005" pos="8.0 0 0.005" rgba="0.9 0.1 0.1 1"/>
+    <geom name="mark_9" type="box" size="0.03 0.5 0.005" pos="9.0 0 0.005" rgba="0.9 0.1 0.1 1"/>
+  </worldbody>
+</mujoco>
