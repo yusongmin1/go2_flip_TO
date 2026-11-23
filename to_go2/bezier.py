@@ -56,18 +56,14 @@ def _stand_foot_xy(t, leg, cfg):
 
 
 def stand_foot_world(t, leg, cfg):
-    hip_xy = _stand_foot_xy(t, leg, cfg)
+    """站立段足端: 起始在髋下; 结束后冻结在末触地锚点(z=0, 不滑移不抬脚)"""
     if t < cfg.t_trot0:
+        hip_xy = _stand_foot_xy(t, leg, cfg)
         return np.array([hip_xy[0], hip_xy[1], 0.0])
-    # 末端站立: 从末触地锚点平滑归位, 带 z 微抬
+    # 末端: 保持末支撑锚点, 接触合规 (四足着地静止)
     t_td = cfg.last_touchdown(cfg.t_trot1 - 1e-6, leg)
     p_anchor = cfg.foot_anchor(t_td, leg)
-    T_blend = 0.5
-    s = float(np.clip((t - cfg.t_trot1) / T_blend, 0.0, 1.0))
-    sm = s * s * (3 - 2 * s)
-    xy = p_anchor[:2] + (hip_xy - p_anchor[:2]) * sm
-    z = 0.03 * np.sin(np.pi * s) ** 2
-    return np.array([xy[0], xy[1], z])
+    return np.array([p_anchor[0], p_anchor[1], 0.0])
 
 
 def foot_world(t, leg, cfg):

@@ -197,20 +197,28 @@ class TOConfig:
         return self.vel_cmd
 
     def _smooth_integral(self, t: float) -> float:
-        """smoothstep 速度包络的解析积分因子 (位置 = v * a_r * frac)"""
+        """速度包络 S(s)=6s⁵−15s⁴+10s³ (smootherstep) 的解析积分因子
+
+        位置 = v · a_r · frac; 加减速各历时 a_r, 巡航 t1−t0−2a_r
+        总位移 = v·(t1−t0−a_r)  =>  终值 frac = (t1−t0)/a_r − 1
+        """
         t0, t1 = self.t_trot0, self.t_trot1
         a_r = self.T_ramp
+
+        def F(s):
+            return s ** 6 - 3 * s ** 5 + 2.5 * s ** 4  # ∫_0^s S
+
         if t <= t0:
             return 0.0
         if t < t0 + a_r:
-            s = (t - t0) / a_r
-            return s ** 6 - 3 * s ** 5 + 2.5 * s ** 4
+            return F((t - t0) / a_r)
         if t <= t1 - a_r:
             return 0.5 + (t - t0 - a_r) / a_r
         if t < t1:
-            s = (t1 - t) / a_r
-            return (t1 - t0) / a_r - (0.5 - (s ** 6 - 3 * s ** 5 + 2.5 * s ** 4))
-        return (t1 - t0) / a_r
+            # 减速: frac = frac_decel0 + (0.5 − F(s)), s=(t1−t)/a_r
+            # frac_decel0 = (t1−t0)/a_r − 1.5  =>  frac = (t1−t0)/a_r − 1 − F(s)
+            return (t1 - t0) / a_r - 1.0 - F((t1 - t) / a_r)
+        return (t1 - t0) / a_r - 1.0
 
     def _theta_nom(self, t: float) -> float:
         """转圈名义角 = yaw_rate * a_r * _smooth_integral"""
@@ -318,8 +326,7 @@ class TOConfig:
             else:
                 step_off = (vc / self.v_cruise) * self.stroke_half
 
-        if t_td + self.T_stance <= self.t_trot0 + 1e-9:
+        # 起步第一次触地(及更早)不加步进, 与站立足位连续, 避免 t_trot0 处跳变
+        if t_td <= self.t_trot0 + 1e-9:
             return np.array([foot_xy[0], foot_xy[1], 0.0])
-        if t_td < self.t_trot0 - 1e-9:
-            return np.array([*(foot_xy + 0.5 * step_off), 0.0])
         return np.array([*(foot_xy + step_off), 0.0])
