@@ -78,8 +78,12 @@ def discover_trajs(traj_dir, extra=None):
         "forward_left", "forward_right", "backward_left", "backward_right",
         "turn_left", "turn_right", "spin_left", "spin_right",
     ]
-    speeds = [0.3, 0.6, 1.0]
-    preferred = [f"go2_trot_{p}_v{s:.1f}.txt" for p in patterns for s in speeds]
+    speeds_default = [0.3, 0.6, 1.0]
+    speeds_lateral = [0.3, 0.5, 0.6]  # 横移专用
+    preferred = []
+    for p in patterns:
+        speeds = speeds_lateral if p in ("left", "right") else speeds_default
+        preferred += [f"go2_trot_{p}_v{s:.1f}.txt" for s in speeds]
     paths = []
     seen = set()
     for name in preferred:

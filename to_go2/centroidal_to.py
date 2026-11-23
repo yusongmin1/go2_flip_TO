@@ -54,7 +54,6 @@ class CentroidalPlanner:
         y_sc = self._smooth(ctr[:, 1])
 
         pos_nom = np.array([cfg.pos_nom(t) for t in self.ts[:-1]])
-        # 支撑中心低频 + 名义轨迹相对高频
         x_ref = x_sc + (self._smooth(pos_nom[:, 0], fc=0.015) - self._smooth(x_sc, fc=0.015))
         y_ref = y_sc + (self._smooth(pos_nom[:, 1], fc=0.015) - self._smooth(y_sc, fc=0.015))
 

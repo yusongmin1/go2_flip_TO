@@ -2,7 +2,7 @@
 
 - 支撑相: 足端世界位置恒定于触地锚点 => 零速度、零打滑
 - 摆动相: 平面三次贝塞尔(端点速度 0) + z 五次贝塞尔(快抬脚/软着陆)
-- 站立→小跑 / 小跑→站立: 锚点衔接, 末端平滑归位
+- 站立起始: 默认 home 足位; 结束后的精细归位在 trajgen.settle_to_default 完成
 """
 import numpy as np
 from math import comb as _comb
@@ -47,20 +47,23 @@ def stance_foot_world(t, leg, cfg):
     return cfg.foot_anchor(cfg.last_touchdown(t, leg), leg)
 
 
-def _stand_foot_xy(t, leg, cfg):
-    """站立段名义足端平面位置 = pos_nom + R(yaw)·leg_offset"""
-    off = cfg.leg_offsets[leg][:2]
+def _default_stand_foot_xy(t, leg, cfg):
+    """默认站立足端平面位置 = pos_nom + R(yaw)·stand_foot_body_xy"""
+    pb = cfg.stand_foot_body(leg)
     yaw = cfg.yaw_nom(t)
     R = cfg._rot2(yaw)
-    return cfg.pos_nom(t) + R @ off
+    return cfg.pos_nom(t) + R @ pb[:2]
 
 
 def stand_foot_world(t, leg, cfg):
-    """站立段足端: 起始在髋下; 结束后冻结在末触地锚点(z=0, 不滑移不抬脚)"""
+    """站立段足端
+
+    起始: home 默认足位
+    结束: 先冻结末锚点 (trajgen 再平滑归位到 home)
+    """
     if t < cfg.t_trot0:
-        hip_xy = _stand_foot_xy(t, leg, cfg)
-        return np.array([hip_xy[0], hip_xy[1], 0.0])
-    # 末端: 保持末支撑锚点, 接触合规 (四足着地静止)
+        xy = _default_stand_foot_xy(t, leg, cfg)
+        return np.array([xy[0], xy[1], 0.0])
     t_td = cfg.last_touchdown(cfg.t_trot1 - 1e-6, leg)
     p_anchor = cfg.foot_anchor(t_td, leg)
     return np.array([p_anchor[0], p_anchor[1], 0.0])

@@ -11,8 +11,9 @@ class TOConfig:
     #          | turn_left | turn_right   (绕半径圆弧走)
     #          | spin_left | spin_right   (原地转向)
     pattern: str = "forward"
-    # 速度档位: 相对名义步幅/巡航速度的比例, 常用 0.3 / 0.6 / 1.0; 均从 0 平滑加速
-    speed_scale: float = 1.0
+    # 绝对巡航速度档位 (m/s), 常用 0.3 / 0.6 / 1.0; 均从 0 平滑加速到该值
+    # 支撑不打滑约束: stroke_eff = v_cmd * T_stance / 2
+    v_cmd: float = 0.6
 
     # ================= 时间参数 =================
     dt: float = 0.02            # TO 节点间隔 (s), 50 Hz
@@ -57,8 +58,13 @@ class TOConfig:
     land_speed: float = 0.25
     stance_dip: float = 0.004
 
-    # ================= 质心轨迹参考 =================
-    z_body: float = 0.30
+    # ================= 质心 / 默认站立姿态 =================
+    # go2.xml keyframe "home": base_z≈0.27, 每腿 hip=0, thigh=0.9, calf=-1.8
+    z_body: float = 0.30          # 小跑时质心高度
+    z_stand: float = 0.2648       # 默认站立基座高度 ≈ -FK(q_stand).z, 对齐 home
+    q_stand: np.ndarray = field(default_factory=lambda: np.array([0.0, 0.9, -1.8]))
+    T_settle: float = 0.70        # 结束后归位到默认站立的时长 (≤ t_stand1)
+    T_startup: float = 0.50       # 站立→小跑平滑过渡时长 (消除第一步突变)
 
     # ================= 转圈 / 侧移 / 斜向 =================
     turn_radius: float = 0.45   # 转圈半径 (com 到圆心)
@@ -101,14 +107,14 @@ class TOConfig:
         return self.T_swing / self.T_cycle
 
     @property
-    def stroke_eff(self):
-        """有效步进半幅 = stroke_half · speed_scale"""
-        return self.stroke_half * self.speed_scale
+    def v_cruise(self):
+        """巡航速度 = 绝对速度指令 v_cmd (m/s)"""
+        return float(self.v_cmd)
 
     @property
-    def v_cruise(self):
-        """巡航速度: 支撑足世界固定的必要条件 v = 2e/T_stance"""
-        return 2.0 * self.stroke_eff / self.T_stance
+    def stroke_eff(self):
+        """有效步进半幅: 由 v=2e/T_stance 反推, 保证支撑足世界系静止"""
+        return 0.5 * self.v_cruise * self.T_stance
 
     @property
     def t_trot0(self):
@@ -303,6 +309,11 @@ class TOConfig:
     def _rot2(self, yaw: float) -> np.ndarray:
         c, s = np.cos(yaw), np.sin(yaw)
         return np.array([[c, -s], [s, c]])
+
+    def stand_foot_body(self, leg: str) -> np.ndarray:
+        """默认站立足端位置(基座系) = FK(q_stand), 对齐 go2.xml home"""
+        from .kinematics import leg_fk
+        return leg_fk(self.q_stand, leg, self)
 
     def foot_anchor(self, t_td: float, leg: str) -> np.ndarray:
         """触地时刻 t_td 的足端锚点 (世界系 3D)
