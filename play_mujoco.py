@@ -72,21 +72,14 @@ class TrajBank:
 
 
 def discover_trajs(traj_dir, extra=None):
-    """按固定顺序发现数据集, 缺省用全部 go2_trot_*.txt"""
-    preferred = [
-        "go2_trot_forward.txt",
-        "go2_trot_backward.txt",
-        "go2_trot_left.txt",
-        "go2_trot_right.txt",
-        "go2_trot_forward_left.txt",
-        "go2_trot_forward_right.txt",
-        "go2_trot_backward_left.txt",
-        "go2_trot_backward_right.txt",
-        "go2_trot_turn_left.txt",
-        "go2_trot_turn_right.txt",
-        "go2_trot_spin_left.txt",
-        "go2_trot_spin_right.txt",
+    """按 动作×速度档 固定顺序发现数据集"""
+    patterns = [
+        "forward", "backward", "left", "right",
+        "forward_left", "forward_right", "backward_left", "backward_right",
+        "turn_left", "turn_right", "spin_left", "spin_right",
     ]
+    speeds = [0.3, 0.6, 1.0]
+    preferred = [f"go2_trot_{p}_v{s:.1f}.txt" for p in patterns for s in speeds]
     paths = []
     seen = set()
     for name in preferred:
@@ -94,22 +87,16 @@ def discover_trajs(traj_dir, extra=None):
         if os.path.isfile(p):
             paths.append(p)
             seen.add(os.path.realpath(p))
-    # 兼容旧名: 仅当没有 forward 时才加入
-    legacy = os.path.join(traj_dir, "go2_trot_to.txt")
-    if os.path.isfile(legacy) and os.path.realpath(legacy) not in seen:
-        if not any(os.path.basename(p) == "go2_trot_forward.txt" for p in paths):
-            paths.insert(0, legacy)
-            seen.add(os.path.realpath(legacy))
-    for p in sorted(glob.glob(os.path.join(traj_dir, "go2_trot_*.txt"))):
+    for p in sorted(glob.glob(os.path.join(traj_dir, "go2_trot_*_v*.txt"))):
         rp = os.path.realpath(p)
-        if rp not in seen and os.path.basename(p) != "go2_trot_to.txt":
+        if rp not in seen:
             paths.append(p)
             seen.add(rp)
     if extra:
         for p in extra:
-            if os.path.isfile(p) and p not in seen:
+            if os.path.isfile(p) and os.path.realpath(p) not in seen:
                 paths.append(p)
-                seen.add(p)
+                seen.add(os.path.realpath(p))
     return paths
 
 

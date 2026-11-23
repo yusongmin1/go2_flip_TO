@@ -11,6 +11,8 @@ class TOConfig:
     #          | turn_left | turn_right   (绕半径圆弧走)
     #          | spin_left | spin_right   (原地转向)
     pattern: str = "forward"
+    # 速度档位: 相对名义步幅/巡航速度的比例, 常用 0.3 / 0.6 / 1.0; 均从 0 平滑加速
+    speed_scale: float = 1.0
 
     # ================= 时间参数 =================
     dt: float = 0.02            # TO 节点间隔 (s), 50 Hz
@@ -99,9 +101,14 @@ class TOConfig:
         return self.T_swing / self.T_cycle
 
     @property
+    def stroke_eff(self):
+        """有效步进半幅 = stroke_half · speed_scale"""
+        return self.stroke_half * self.speed_scale
+
+    @property
     def v_cruise(self):
-        """巡航速度: 支撑足世界固定的必要条件"""
-        return 2.0 * self.stroke_half / self.T_stance
+        """巡航速度: 支撑足世界固定的必要条件 v = 2e/T_stance"""
+        return 2.0 * self.stroke_eff / self.T_stance
 
     @property
     def t_trot0(self):
@@ -181,7 +188,7 @@ class TOConfig:
         圆弧: 每周期弧长 2e / R
         原地: 每周期足端切向弧长 2e / r_foot
         """
-        arc = 2.0 * self.stroke_half
+        arc = 2.0 * self.stroke_eff
         if self.is_turn:
             return self.turn_sign * arc / self.turn_radius / self.T_cycle
         if self.is_spin:
@@ -314,9 +321,9 @@ class TOConfig:
             tang_b = np.array([-off[1], off[0]])
             n = float(np.linalg.norm(tang_b))
             tang_b = tang_b / n if n > 1e-9 else np.array([0.0, 1.0])
-            step_off = R @ (self.turn_sign * self.stroke_half * tang_b)
+            step_off = R @ (self.turn_sign * self.stroke_eff * tang_b)
         elif self.is_turn:
-            step_off = (R @ np.array([1.0, 0.0])) * self.stroke_half
+            step_off = (R @ np.array([1.0, 0.0])) * self.stroke_eff
         else:
             # 步进沿速度方向; 幅值按 |v|/v_cruise 缩放, 斜向前后步幅大于左右
             vc = self.vel_cmd
@@ -324,7 +331,7 @@ class TOConfig:
             if speed < 1e-9:
                 step_off = np.zeros(2)
             else:
-                step_off = (vc / self.v_cruise) * self.stroke_half
+                step_off = (vc / self.v_cruise) * self.stroke_eff
 
         # 起步第一次触地(及更早)不加步进, 与站立足位连续, 避免 t_trot0 处跳变
         if t_td <= self.t_trot0 + 1e-9:
