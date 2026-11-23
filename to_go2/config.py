@@ -5,6 +5,13 @@ import numpy as np
 
 @dataclass
 class TOConfig:
+    # ================= 步态方向 =================
+    # pattern: forward | backward | left | right
+    #          | forward_left | forward_right | backward_left | backward_right
+    #          | turn_left | turn_right   (绕半径圆弧走)
+    #          | spin_left | spin_right   (原地转向)
+    pattern: str = "forward"
+
     # ================= 时间参数 =================
     dt: float = 0.02            # TO 节点间隔 (s), 50 Hz
     sim_dt: float = 0.002       # MuJoCo 仿真步长 (s), 500 Hz
@@ -14,15 +21,17 @@ class TOConfig:
     N_cycles: int = 11          # 小跑周期数
     t_stand0: float = 0.6       # 初始站立时间
     t_stand1: float = 0.8       # 末端站立时间
-    T_ramp: float = 0.55        # 加速平顶时间(名义速度曲线的过渡)
+    T_ramp: float = 0.55        # 加速/减速过渡时间
 
     # ================= 步态 =================
-    leg_order: tuple = ("FL", "FR", "RL", "RR")   # 与 XML 执行器顺序一致
-    phase_offsets: dict = field(default_factory=lambda: {"FL": 0.0, "FR": 0.5, "RL": 0.5, "RR": 0.0})
+    leg_order: tuple = ("FL", "FR", "RL", "RR")
+    phase_offsets: dict = field(default_factory=lambda: {
+        "FL": 0.0, "FR": 0.5, "RL": 0.5, "RR": 0.0,
+    })
 
     # ================= 机器人几何 (go2.xml) =================
     mass: float = 6.921
-    leg_offsets: dict = field(default_factory=lambda: {   # 足端名义横向偏移用(含大腿y偏移)
+    leg_offsets: dict = field(default_factory=lambda: {   # 足端名义位置(基座系, 含大腿 y 偏)
         "FL": np.array([0.1934, 0.142, 0.0]),
         "FR": np.array([0.1934, -0.142, 0.0]),
         "RL": np.array([-0.1934, 0.142, 0.0]),
@@ -40,15 +49,19 @@ class TOConfig:
     calf_len: float = 0.213
 
     # ================= 足端贝塞尔参数 =================
-    # 支撑相 x 为精确线性贝塞尔 => 足端世界位置固定, 基座巡航速度 v = 2e/T_stance
-    stroke_half: float = 0.09   # e: 支撑相足端相对髋 x 幅一半
-    swing_apex: float = 0.07    # 摆动相抬脚顶点高
-    lift_speed: float = 0.40    # 离地竖直速度目标 (m/s)
-    land_speed: float = 0.25    # 落地竖直速度目标 (m/s)
-    stance_dip: float = 0.004   # 支撑相中段下压 (m)
+    stroke_half: float = 0.09   # e: 步进半幅
+    swing_apex: float = 0.07
+    lift_speed: float = 0.40
+    land_speed: float = 0.25
+    stance_dip: float = 0.004
 
     # ================= 质心轨迹参考 =================
-    z_body: float = 0.30        # 期望基座(质心)高度
+    z_body: float = 0.30
+
+    # ================= 转圈 / 侧移 / 斜向 =================
+    turn_radius: float = 0.45   # 转圈半径 (com 到圆心)
+    lat_stroke: float = 0.05    # 侧移半步距(备用)
+    diag_lat_ratio: float = 0.45  # 斜向: |vy|/|vx|, 前后比左右快
 
     # ================= SQP-QP 权重 =================
     q_diag: np.ndarray = field(default_factory=lambda: np.array([
@@ -57,11 +70,11 @@ class TOConfig:
     qf_diag: np.ndarray = field(default_factory=lambda: np.array([
         200.0, 800.0, 1200.0, 500.0, 500.0, 400.0,
         20.0, 400.0, 200.0, 400.0, 400.0, 400.0]))
-    r_f: float = 4e-4           # 力正则化
-    r_du: float = 2e-4          # 力变化率正则化
+    r_f: float = 4e-4
+    r_du: float = 2e-4
 
     # ================= 约束 =================
-    mu: float = 0.45            # 规划摩擦系数(地面0.6留裕度)
+    mu: float = 0.45
     f_max: float = 160.0
     f_min: float = 0.0
     z_bounds: tuple = (0.24, 0.36)
@@ -72,8 +85,8 @@ class TOConfig:
     kps: np.ndarray = field(default_factory=lambda: np.tile(np.array([60.0, 80.0, 100.0]), 4))
     kds: np.ndarray = field(default_factory=lambda: np.tile(np.array([1.2, 1.5, 2.0]), 4))
     tau_limit: np.ndarray = field(default_factory=lambda: np.tile(np.array([23.7, 23.7, 45.4]), 4))
-    base_kp: np.ndarray = field(default_factory=lambda: np.diag([30.0, 30.0, 40.0]))  # 基座位置反馈(足端补偿)
-    att_kp: np.ndarray = field(default_factory=lambda: np.diag([25.0, 25.0, 15.0]))  # 姿态反馈
+    base_kp: np.ndarray = field(default_factory=lambda: np.diag([30.0, 30.0, 40.0]))
+    att_kp: np.ndarray = field(default_factory=lambda: np.diag([25.0, 25.0, 15.0]))
 
     # ================= 路径 =================
     mujoco_scene: str = "/home/zju/TO/models/scene_go2_flat.xml"
@@ -102,30 +115,131 @@ class TOConfig:
     def T_total(self):
         return self.t_stand0 + self.N_cycles * self.T_cycle + self.t_stand1
 
-    def x_nom(self, t: float) -> float:
-        """名义前进位置: 站立-平滑加速(smoothstep 速度曲线)-巡航-对称减速-站立
+    @property
+    def move_dir(self) -> np.ndarray:
+        """运动方向单位向量(初始机体系); 斜向按速度比构造后再归一化"""
+        r = self.diag_lat_ratio
+        raw = {
+            "forward": np.array([1.0, 0.0]),
+            "backward": np.array([-1.0, 0.0]),
+            "left": np.array([0.0, 1.0]),
+            "right": np.array([0.0, -1.0]),
+            "forward_left": np.array([1.0, r]),
+            "forward_right": np.array([1.0, -r]),
+            "backward_left": np.array([-1.0, r]),
+            "backward_right": np.array([-1.0, -r]),
+        }.get(self.pattern, np.array([1.0, 0.0]))
+        n = float(np.linalg.norm(raw))
+        return raw / n if n > 1e-12 else np.array([1.0, 0.0])
 
-        速度曲线 v(t) = v·sm(s), 加速/减速各历时 T_ramp,
-        位置 = v·a_r·(s⁶−3s⁵+2.5s⁴)  (smoothstep 的积分)
+    @property
+    def vel_cmd(self) -> np.ndarray:
+        """速度指令 (vx, vy): 前后分量 = ±v_cruise, 斜向左右 = ±diag_lat_ratio·v_cruise
+
+        纯侧移仍用满速 v_cruise。
         """
         v = self.v_cruise
+        r = self.diag_lat_ratio
+        return {
+            "forward": np.array([v, 0.0]),
+            "backward": np.array([-v, 0.0]),
+            "left": np.array([0.0, v]),
+            "right": np.array([0.0, -v]),
+            "forward_left": np.array([v, r * v]),
+            "forward_right": np.array([v, -r * v]),
+            "backward_left": np.array([-v, r * v]),
+            "backward_right": np.array([-v, -r * v]),
+        }.get(self.pattern, np.array([v, 0.0]))
+
+    @property
+    def is_turn(self) -> bool:
+        """绕圆心走圆弧"""
+        return self.pattern in ("turn_left", "turn_right")
+
+    @property
+    def is_spin(self) -> bool:
+        """原地转向"""
+        return self.pattern in ("spin_left", "spin_right")
+
+    @property
+    def is_yawing(self) -> bool:
+        return self.is_turn or self.is_spin
+
+    @property
+    def turn_sign(self) -> float:
+        """+1 左转(ccw), -1 右转(cw)"""
+        if self.pattern in ("turn_left", "spin_left"):
+            return 1.0
+        if self.pattern in ("turn_right", "spin_right"):
+            return -1.0
+        return 1.0
+
+    @property
+    def yaw_rate(self) -> float:
+        """偏航角速度
+
+        圆弧: 每周期弧长 2e / R
+        原地: 每周期足端切向弧长 2e / r_foot
+        """
+        arc = 2.0 * self.stroke_half
+        if self.is_turn:
+            return self.turn_sign * arc / self.turn_radius / self.T_cycle
+        if self.is_spin:
+            rs = [float(np.linalg.norm(self.leg_offsets[lg][:2])) for lg in self.leg_order]
+            r = float(np.mean(rs))
+            return self.turn_sign * arc / max(r, 1e-3) / self.T_cycle
+        return 0.0
+
+    @property
+    def v_cruise_vec(self) -> np.ndarray:
+        if self.is_yawing:
+            return np.zeros(2)
+        return self.vel_cmd
+
+    def _smooth_integral(self, t: float) -> float:
+        """smoothstep 速度包络的解析积分因子 (位置 = v * a_r * frac)"""
         t0, t1 = self.t_trot0, self.t_trot1
         a_r = self.T_ramp
         if t <= t0:
             return 0.0
         if t < t0 + a_r:
             s = (t - t0) / a_r
-            return v * a_r * (s ** 6 - 3 * s ** 5 + 2.5 * s ** 4)
-        d_ramp = 0.5 * v * a_r
-        x_cruise0 = d_ramp
+            return s ** 6 - 3 * s ** 5 + 2.5 * s ** 4
         if t <= t1 - a_r:
-            return x_cruise0 + v * (t - t0 - a_r)
-        x_dec0 = x_cruise0 + v * (t1 - t0 - 2 * a_r)
+            return 0.5 + (t - t0 - a_r) / a_r
         if t < t1:
             s = (t1 - t) / a_r
-            # 减速段: 从 x_dec0 出发继续前进 v·a_r·(0.5 − (s⁶−3s⁵+2.5s⁴))
-            return x_dec0 + v * a_r * (0.5 - (s ** 6 - 3 * s ** 5 + 2.5 * s ** 4))
-        return x_dec0 + 0.5 * v * a_r
+            return (t1 - t0) / a_r - (0.5 - (s ** 6 - 3 * s ** 5 + 2.5 * s ** 4))
+        return (t1 - t0) / a_r
+
+    def _theta_nom(self, t: float) -> float:
+        """转圈名义角 = yaw_rate * a_r * _smooth_integral"""
+        return self.yaw_rate * self.T_ramp * self._smooth_integral(t)
+
+    def pos_nom(self, t: float) -> np.ndarray:
+        """名义基座平面位置 (x, y) 世界系
+
+        圆弧: 圆心在机体左/右侧, pos = (Rs·sinθ, Rs·(1−cosθ))
+        原地转: 位置恒为原点
+        """
+        if self.is_spin:
+            return np.zeros(2)
+        if self.is_turn:
+            th = self._theta_nom(t)
+            Rs = self.turn_sign * self.turn_radius
+            return np.array([Rs * np.sin(th), Rs * (1.0 - np.cos(th))])
+        return self.v_cruise_vec * (self.T_ramp * self._smooth_integral(t))
+
+    def yaw_nom(self, t: float) -> float:
+        """名义偏航角(世界系)"""
+        return self._theta_nom(t) if self.is_yawing else 0.0
+
+    def x_nom(self, t: float) -> float:
+        """兼容旧接口: 前进方向投影(或转圈时的 x)"""
+        p = self.pos_nom(t)
+        if self.is_yawing:
+            return float(p[0])
+        return float(p @ self.move_dir)
 
     @property
     def x_final(self):
@@ -135,37 +249,32 @@ class TOConfig:
         return self.t_trot0 <= t < self.t_trot1
 
     def cycle_phase(self, t: float) -> float:
-        """小跑段内的周期相位 [0,1)"""
         return ((t - self.t_trot0) / self.T_cycle) % 1.0
 
     def foot_contact(self, t: float, leg: str) -> bool:
-        """True=支撑"""
         if not self.in_trot(t):
             return True
         ph = (self.cycle_phase(t) + self.phase_offsets[leg]) % 1.0
         return ph >= self.duty_swing
 
     def swing_phase(self, t: float, leg: str):
-        """(是否摆动, 相位 s∈[0,1)); s=1 边界归入支撑相 0, 避免浮点跳变"""
         ph = (self.cycle_phase(t) + self.phase_offsets[leg]) % 1.0
         if ph < self.duty_swing - 1e-12:
             return True, ph / self.duty_swing
         if ph >= self.duty_swing:
             return False, (ph - self.duty_swing) / (1.0 - self.duty_swing)
-        # 浮点边界: 视作支撑开始
         return False, 0.0
 
     def contact_pattern(self, t: float) -> np.ndarray:
         return np.array([1.0 if self.foot_contact(t, lg) else 0.0 for lg in self.leg_order])
 
     def last_touchdown(self, t: float, leg: str) -> float:
-        """leg 在 t 之前(小跑段内)最近触地时刻; 若在站立段返回段起点"""
         if t < self.t_trot0:
             return 0.0
         phi = self.phase_offsets[leg]
         base = (t - self.t_trot0) / self.T_cycle + phi
         frac = (base - self.duty_swing) % 1.0
-        if frac > 1.0 - 1e-9:      # 浮点: 恰为触地时刻时 frac≈0.999... → 归零
+        if frac > 1.0 - 1e-9:
             frac = 0.0
         k = base - frac
         t_td = self.t_trot0 + (k - phi) * self.T_cycle
@@ -173,25 +282,44 @@ class TOConfig:
             t_td -= self.T_cycle
         return t_td
 
-    def foot_anchor(self, t_td: float, leg: str) -> float:
-        """触地时刻 t_td 对应的足端锚点 x (世界系)
-
-        t_td 为第 k 周期的触地时刻; 锚点 = 名义基座 x + 髋 x 偏移 + e
-        起步衔接: 若该触地时刻早于小跑段开始(即上一支撑相跨过 t_trot0),
-        锚点取站立位(基座 x=0 + 髋偏移), 保证站立→支撑连续
-        """
-        hip_x = self.hip_pos[leg][0]
-        # 支撑相开始时刻 = t_td, 结束 = t_td + T_stance
-        if t_td + self.T_stance <= self.t_trot0 + 1e-9:
-            # 整段支撑在小跑开始前 => 站立锚点(位于髋正下方)
-            return self.x_nom(0.0) + hip_x
-        if t_td < self.t_trot0 - 1e-9:
-            # 支撑相跨越小跑起点: 该步为"半步", 锚点带一半前偏
-            # (与对角腿的前偏锚点形成对称, 支撑中心 ≈ com 名义位置)
-            return self.x_nom(0.0) + hip_x + 0.5 * self.stroke_half
-        # 常规: 触地时基座名义位置 + 前偏
-        return self.x_nom(t_td) + hip_x + self.stroke_half
-
     def next_touchdown(self, t: float, leg: str) -> float:
-        t_td = self.last_touchdown(t, leg) + self.T_cycle
-        return t_td
+        return self.last_touchdown(t, leg) + self.T_cycle
+
+    def _rot2(self, yaw: float) -> np.ndarray:
+        c, s = np.cos(yaw), np.sin(yaw)
+        return np.array([[c, -s], [s, c]])
+
+    def foot_anchor(self, t_td: float, leg: str) -> np.ndarray:
+        """触地时刻 t_td 的足端锚点 (世界系 3D)
+
+        直线: 名义足位 + 运动方向步进
+        圆弧: 名义足位 + 机体 +x 切向步进
+        原地: 名义足位 + 绕竖直轴的切向步进 (ω×r 方向)
+        """
+        off = self.leg_offsets[leg][:2]
+        yaw_td = self.yaw_nom(t_td)
+        R = self._rot2(yaw_td)
+        foot_xy = self.pos_nom(t_td) + R @ off
+
+        if self.is_spin:
+            # 机体系切向: +yaw 时速度方向 (-y, x)
+            tang_b = np.array([-off[1], off[0]])
+            n = float(np.linalg.norm(tang_b))
+            tang_b = tang_b / n if n > 1e-9 else np.array([0.0, 1.0])
+            step_off = R @ (self.turn_sign * self.stroke_half * tang_b)
+        elif self.is_turn:
+            step_off = (R @ np.array([1.0, 0.0])) * self.stroke_half
+        else:
+            # 步进沿速度方向; 幅值按 |v|/v_cruise 缩放, 斜向前后步幅大于左右
+            vc = self.vel_cmd
+            speed = float(np.linalg.norm(vc))
+            if speed < 1e-9:
+                step_off = np.zeros(2)
+            else:
+                step_off = (vc / self.v_cruise) * self.stroke_half
+
+        if t_td + self.T_stance <= self.t_trot0 + 1e-9:
+            return np.array([foot_xy[0], foot_xy[1], 0.0])
+        if t_td < self.t_trot0 - 1e-9:
+            return np.array([*(foot_xy + 0.5 * step_off), 0.0])
+        return np.array([*(foot_xy + step_off), 0.0])

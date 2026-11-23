@@ -63,7 +63,7 @@ class TrajGenerator:
         ts = self.cp.ts
         lines = []
         lines.append("# Unitree Go2 TO trot trajectory (Bezier feet + optimized centroid)")
-        lines.append(f"# model: {cfg.mujoco_scene}")
+        lines.append(f"# pattern={cfg.pattern} model: {cfg.mujoco_scene}")
         lines.append(f"# dt={cfg.dt} T_cycle={cfg.T_cycle} T_swing={cfg.T_swing} T_stance={cfg.T_stance} "
                      f"N_cycles={cfg.N_cycles} v_cruise={cfg.v_cruise:.4f}")
         lines.append(f"# swing_apex={cfg.swing_apex} stroke_half={cfg.stroke_half} z_body={cfg.z_body}")
