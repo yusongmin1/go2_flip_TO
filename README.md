@@ -4,7 +4,9 @@
 
 ## 功能概览
 
-- **规划**：对角小跑，足端世界系锚定（支撑零滑移）+ 质心参考 / 力分配
+- **规划**：足端世界系锚定（支撑零滑移）+ 质心参考 / 力分配
+- **机器人**：`go2` / `a2` / `x30`（云深处）/ `as2w`（宇树轮足）（`apply_robot_preset`）
+- **步态**：`trot`（对角）/ `pace`（同侧）/ `bound`（前后对）/ `walk`（四拍）/ `hop`（齐跳）
 - **动作**：前进 / 后退 / 左右横移 / 斜向 / 圆弧转弯 / 原地转向 / 站立
 - **速度档**：一般 `0.3 / 0.6 / 1.0 m/s`；横移 `0.3 / 0.5 / 0.6 m/s`（绝对巡航速度）
 - **起止**：默认站立关节 `[0, 0.8, -1.5]`，起步平滑过渡，结束归位站立
@@ -19,7 +21,13 @@ TO/
 ├── trajectories/           # 原始 TO 轨迹 (.txt, 50 Hz)
 ├── datasets/               # AMP 格式 mocap (掐头去尾后导出)
 ├── results/dq_plots/       # 关节速度曲线
-├── generate_all.py         # 生成全部 TO 轨迹
+├── generate_all.py         # 生成全部 trot 方向轨迹
+├── generate_gaits.py       # Go2: pace/bound/walk/hop → trajectories/{gait}/
+├── record_gait_videos.py   # Go2 离屏录制 → results/videos/{gait}/
+├── generate_a2.py          # A2: trot + 多步态 → trajectories/a2/
+├── record_a2_videos.py     # A2 离屏录制 → results/videos/a2/
+├── generate_x30_as2w.py    # X30 + AS2-W → trajectories/{x30,as2w}/
+├── record_x30_as2w_videos.py
 ├── convert_amp_dataset.py  # TO → AMP JSON
 ├── play_mujoco.py          # 播放原始 TO 轨迹
 ├── play_amp_mujoco.py      # 播放 AMP 数据集
@@ -36,11 +44,21 @@ TO/
 ```bash
 cd /home/zju/TO
 
-# 1) 生成全部 TO 轨迹
+# 1) 生成全部 trot 方向轨迹
 python3 generate_all.py
 
+# 1b) Go2 其它步态 + 视频
+python3 generate_gaits.py && python3 record_gait_videos.py
+
+# 1c) Unitree A2 + 视频
+python3 generate_a2.py && python3 record_a2_videos.py
+
+# 1d) 云深处 X30 + 宇树 AS2-W (轮足 drive / 腿式步态)
+python3 generate_x30_as2w.py && python3 record_x30_as2w_videos.py
+# 轨迹/视频: trajectories|results/videos/{x30,as2w}/
+
 # 2) 播放原始轨迹 ([ / ] 切换, R 重播)
-python3 play_mujoco.py
+python3 play_mujoco.py --dir trajectories/pace
 
 # 3) 转为 AMP 数据集 (头尾各去 1s, 50Hz)
 python3 convert_amp_dataset.py

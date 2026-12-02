@@ -9,9 +9,6 @@ from .bezier import foot_world
 from .kinematics import leg_ik, rpy_to_rot, rot_to_quat
 from .centroidal_to import CentroidalPlanner
 
-COM_OFFSET = np.array([0.021112, 0.0, -0.005366])
-
-
 class TrajGenerator:
     def __init__(self, cfg: TOConfig):
         self.cfg = cfg
@@ -19,6 +16,7 @@ class TrajGenerator:
 
     def generate(self, n_sway_iter=6):
         cfg = self.cfg
+        com_off = np.asarray(cfg.com_offset, float)
         C, F = self.cp.contact_and_feet()
         Xr, _ = self.cp.com_reference(C, F, n_sway_iter=n_sway_iter)
         U, rl, ra = self.cp.allocate_forces(Xr, C, F)
@@ -43,7 +41,7 @@ class TrajGenerator:
                 Xr[k, 2] = cfg.z_stand
                 Xr[k, 3:6] = 0.0
             Rwb = rpy_to_rot(rpy)
-            base_pos = Xr[k, 0:3] - Rwb @ COM_OFFSET
+            base_pos = Xr[k, 0:3] - Rwb @ com_off
             if t < cfg.t_trot0:
                 # 与 home 一致: 基座高度 z_stand, 关节锁默认站立
                 base_pos = np.array([cfg.pos_nom(t)[0], cfg.pos_nom(t)[1], cfg.z_stand])

@@ -29,7 +29,10 @@ class CentroidalPlanner:
         return C, F
 
     def support_center(self, C, F):
+        """支撑多边形中心; 腾空(0 接触)时沿用上一帧, 首帧用名义位置"""
+        cfg = self.cfg
         ctr = np.zeros((self.N, 3))
+        last = None
         for k in range(self.N):
             s = np.zeros(3)
             n = 0
@@ -37,7 +40,15 @@ class CentroidalPlanner:
                 if C[k, i] > 0:
                     s += F[k, i]
                     n += 1
-            ctr[k] = s / max(n, 1)
+            if n > 0:
+                ctr[k] = s / n
+                last = ctr[k].copy()
+            elif last is not None:
+                ctr[k] = last
+            else:
+                p = cfg.pos_nom(self.ts[k])
+                ctr[k] = np.array([p[0], p[1], cfg.foot_radius])
+                last = ctr[k].copy()
         return ctr
 
     def _smooth(self, sig, fc=0.02, pad=60):
@@ -79,24 +90,40 @@ class CentroidalPlanner:
             y_sway = np.clip(y_sway + self._smooth(dy, fc=0.05), -0.06, 0.06)
             x_sway = np.clip(x_sway + self._smooth(dx, fc=0.05), -0.06, 0.06)
 
-        Xr = self._assemble(x_ref + x_sway, y_ref + y_sway, yaw_arr)
+        Xr = self._assemble(x_ref + x_sway, y_ref + y_sway, yaw_arr, C)
         self.y_sway = y_sway
         self.x_sway = x_sway
         return Xr, x_ref
 
-    def _assemble(self, x_ref, y_ref, yaw_arr):
+    def _assemble(self, x_ref, y_ref, yaw_arr, C=None):
+        cfg = self.cfg
         Xr = np.zeros((self.N + 1, 12))
         Xr[:-1, 0] = x_ref
         Xr[-1, 0] = x_ref[-1]
         Xr[:-1, 1] = y_ref
         Xr[-1, 1] = y_ref[-1]
-        Xr[:, 2] = self.cfg.z_body
+        z = np.full(self.N + 1, cfg.z_body)
+        # hop: 腾空段质心抬升, 半正弦包络
+        if C is not None and cfg.hop_apex > 1e-6:
+            for k in range(self.N):
+                if C[k].sum() < 0.5:
+                    # 在整段腾空内用时间相位抬升
+                    t = self.ts[k]
+                    if cfg.in_trot(t):
+                        ph = cfg.cycle_phase(t)
+                        # swing 占 [0, duty_swing); 半正弦
+                        if ph < cfg.duty_swing:
+                            s = ph / max(cfg.duty_swing, 1e-9)
+                            z[k] = cfg.z_body + cfg.hop_apex * np.sin(np.pi * s)
+            z[-1] = z[-2]
+        Xr[:, 2] = z
         Xr[:, 5] = yaw_arr  # yaw
         h = self.cfg.dt
         Xr[:-1, 6] = np.gradient(x_ref, h)
         Xr[-1, 6] = Xr[-2, 6]
         Xr[:-1, 7] = np.gradient(y_ref, h)
         Xr[-1, 7] = Xr[-2, 7]
+        Xr[:, 8] = np.gradient(z, h)  # vz
         Xr[:, 11] = np.gradient(yaw_arr, h)
         return Xr
 

@@ -14,6 +14,11 @@ class TOConfig:
     # 绝对巡航速度档位 (m/s), 常用 0.3 / 0.6 / 1.0; 均从 0 平滑加速到该值
     # 支撑不打滑约束: stroke_eff = v_cmd * T_stance / 2
     v_cmd: float = 0.6
+    # 机器人: go2 | a2  (几何由 apply_robot_preset 写入)
+    robot: str = "go2"
+    # 步态类型: trot | pace | bound | walk | hop
+    # (相位/占空比由 apply_gait_preset 设置; 默认 trot)
+    gait: str = "trot"
 
     # ================= 时间参数 =================
     dt: float = 0.02            # TO 节点间隔 (s), 50 Hz
@@ -31,6 +36,15 @@ class TOConfig:
     phase_offsets: dict = field(default_factory=lambda: {
         "FL": 0.0, "FR": 0.5, "RL": 0.5, "RR": 0.0,
     })
+    # hop 腾空时质心额外抬升 (m); 其它步态为 0
+    hop_apex: float = 0.0
+    # 规划关节角 → MuJoCo 关节角符号 (X30 轴反向为 -1)
+    joint_sign: np.ndarray = field(default_factory=lambda: np.ones(3))
+    # MuJoCo 腿名前缀顺序, 与 leg_order 一一对应 (X30 用 HL/HR)
+    mj_leg_names: tuple = ("FL", "FR", "RL", "RR")
+    # 轮足: 额外 4 个轮关节; 轨迹仍存 12 腿关节, 录制时积分轮角
+    has_wheels: bool = False
+    wheel_radius: float = 0.0
 
     # ================= 机器人几何 (go2.xml) =================
     mass: float = 6.921
@@ -59,13 +73,15 @@ class TOConfig:
     stance_dip: float = 0.004
 
     # ================= 质心 / 默认站立姿态 =================
-    # 足端碰撞球半径 (go2.xml foot geom size=0.022); 触地时足端 frame z = foot_radius
+    # 足端碰撞球半径; 触地时足端 frame z = foot_radius
     foot_radius: float = 0.022
+    # 基座惯性系 COM 相对 body 原点 (Xr 用质心, 回放用 base = com - R@com_offset)
+    com_offset: np.ndarray = field(default_factory=lambda: np.array([0.021112, 0.0, -0.005366]))
 
-    # 默认站立: 每腿 hip=0, thigh=0.8, calf=-1.5
+    # 默认站立: 每腿 hip=0, thigh=0.8, calf=-1.5 (go2); a2 见 apply_robot_preset
     # z_stand = foot_radius - FK(q_stand).z  (足端球心离地 foot_radius)
-    z_body: float = 0.322         # 小跑质心高度 (= 原 0.30 + foot_radius)
-    z_stand: float = 0.3333       # foot_radius + 0.3113
+    z_body: float = 0.322         # 小跑质心高度
+    z_stand: float = 0.3333
     q_stand: np.ndarray = field(default_factory=lambda: np.array([0.0, 0.8, -1.5]))
     T_settle: float = 0.70        # 结束后归位到默认站立的时长 (≤ t_stand1)
     T_startup: float = 0.50       # 站立→小跑平滑过渡时长 (消除第一步突变)
@@ -353,3 +369,185 @@ class TOConfig:
         if t_td <= self.t_trot0 + 1e-9:
             return np.array([foot_xy[0], foot_xy[1], z])
         return np.array([*(foot_xy + step_off), z])
+
+
+def apply_robot_preset(cfg: TOConfig, robot: str) -> TOConfig:
+    """写入机器人几何 / 惯性 / 默认站立 / MuJoCo 场景"""
+    r = robot.lower().strip().replace("-", "").replace("_", "")
+    cfg.robot = r
+    cfg.joint_sign = np.ones(3)
+    cfg.mj_leg_names = ("FL", "FR", "RL", "RR")
+    cfg.has_wheels = False
+    cfg.wheel_radius = 0.0
+    if r == "go2":
+        cfg.mass = 6.921
+        cfg.leg_offsets = {
+            "FL": np.array([0.1934, 0.142, 0.0]),
+            "FR": np.array([0.1934, -0.142, 0.0]),
+            "RL": np.array([-0.1934, 0.142, 0.0]),
+            "RR": np.array([-0.1934, -0.142, 0.0]),
+        }
+        cfg.hip_pos = {
+            "FL": np.array([0.1934, 0.0465, 0.0]),
+            "FR": np.array([0.1934, -0.0465, 0.0]),
+            "RL": np.array([-0.1934, 0.0465, 0.0]),
+            "RR": np.array([-0.1934, -0.0465, 0.0]),
+        }
+        cfg.inertia = np.diag([0.107027, 0.0980771, 0.0244531])
+        cfg.hip_len, cfg.thigh_len, cfg.calf_len = 0.0955, 0.213, 0.213
+        cfg.foot_radius = 0.022
+        cfg.com_offset = np.array([0.021112, 0.0, -0.005366])
+        cfg.q_stand = np.array([0.0, 0.8, -1.5])
+        cfg.z_stand = 0.3333
+        cfg.z_body = 0.322
+        cfg.f_max = 160.0
+        cfg.z_bounds = (0.24, 0.36)
+        cfg.swing_apex = 0.07
+        cfg.turn_radius = 0.45
+        cfg.tau_limit = np.tile(np.array([23.7, 23.7, 45.4]), 4)
+        cfg.mujoco_scene = "/home/zju/TO/models/scene_go2_flat.xml"
+    elif r == "a2":
+        # 来自 unitree a2.xml; FK 与 MuJoCo site 对齐
+        cfg.mass = 40.071
+        cfg.hip_pos = {
+            "FL": np.array([0.25944, 0.075113, 0.0]),
+            "FR": np.array([0.25944, -0.075113, 0.0]),
+            "RL": np.array([-0.25944, 0.075113, 0.0]),
+            "RR": np.array([-0.25944, -0.075113, 0.0]),
+        }
+        cfg.hip_len, cfg.thigh_len, cfg.calf_len = 0.12779, 0.275, 0.275
+        cfg.foot_radius = 0.032
+        cfg.com_offset = np.array([0.00698259, 0.0, 0.0128895])
+        cfg.inertia = np.diag([0.472398, 0.407723, 0.141627])
+        cfg.q_stand = np.array([0.0, 0.9, -1.8])  # a2_constants 关键姿态
+        # z_stand = foot_radius - FK_z ≈ 0.032 + 0.3419
+        cfg.z_stand = 0.3739
+        cfg.z_body = 0.360
+        cfg.leg_offsets = {
+            lg: np.array([cfg.hip_pos[lg][0],
+                          (1 if lg in ("FL", "RL") else -1) * (0.075113 + 0.12779),
+                          0.0])
+            for lg in ("FL", "FR", "RL", "RR")
+        }
+        cfg.f_max = 400.0
+        cfg.z_bounds = (0.28, 0.45)
+        cfg.swing_apex = 0.09
+        cfg.turn_radius = 0.60
+        cfg.tau_limit = np.tile(np.array([120.0, 120.0, 180.0]), 4)
+        cfg.kps = np.tile(np.array([100.0, 100.0, 150.0]), 4)
+        cfg.kds = np.tile(np.array([4.0, 4.0, 6.0]), 4)
+        cfg.mujoco_scene = "/home/zju/TO/models/scene_a2_flat.xml"
+    elif r == "x30":
+        # 云深处 X30: MJCF 轴反向 → joint_sign=-1; 后腿 HL/HR
+        cfg.mass = 55.839
+        cfg.hip_pos = {
+            "FL": np.array([0.291, 0.08, 0.0]),
+            "FR": np.array([0.291, -0.08, 0.0]),
+            "RL": np.array([-0.291, 0.08, 0.0]),
+            "RR": np.array([-0.291, -0.08, 0.0]),
+        }
+        cfg.hip_len, cfg.thigh_len, cfg.calf_len = 0.11675, 0.30, 0.31
+        cfg.foot_radius = 0.036
+        cfg.com_offset = np.zeros(3)
+        cfg.inertia = np.diag([0.757268, 0.597627, 0.364306])
+        cfg.q_stand = np.array([0.0, 0.8, -1.5])
+        cfg.z_stand = 0.482
+        cfg.z_body = 0.460
+        cfg.leg_offsets = {
+            lg: np.array([cfg.hip_pos[lg][0],
+                          (1 if lg in ("FL", "RL") else -1) * (0.08 + 0.11675),
+                          0.0])
+            for lg in ("FL", "FR", "RL", "RR")
+        }
+        cfg.joint_sign = np.array([-1.0, -1.0, -1.0])
+        cfg.mj_leg_names = ("FL", "FR", "HL", "HR")
+        cfg.f_max = 500.0
+        cfg.z_bounds = (0.35, 0.58)
+        cfg.swing_apex = 0.10
+        cfg.turn_radius = 0.70
+        cfg.tau_limit = np.tile(np.array([84.0, 84.0, 150.0]), 4)
+        cfg.kps = np.tile(np.array([120.0, 120.0, 180.0]), 4)
+        cfg.kds = np.tile(np.array([4.0, 4.0, 6.0]), 4)
+        cfg.mujoco_scene = "/home/zju/TO/models/scene_x30_flat.xml"
+    elif r.replace("-", "").replace("_", "") == "as2w" or r == "as2w":
+        cfg.robot = "as2w"
+        cfg.mass = 26.0
+        cfg.hip_pos = {
+            "FL": np.array([0.2119, 0.06, 0.0]),
+            "FR": np.array([0.2119, -0.06, 0.0]),
+            "RL": np.array([-0.2119, 0.06, 0.0]),
+            "RR": np.array([-0.2119, -0.06, 0.0]),
+        }
+        cfg.hip_len, cfg.thigh_len, cfg.calf_len = 0.1054, 0.212, 0.212
+        cfg.foot_radius = 0.086
+        cfg.wheel_radius = 0.086
+        cfg.has_wheels = True
+        cfg.com_offset = np.array([0.035002, 0.0, 0.017521])
+        cfg.inertia = np.diag([0.0507, 0.1382, 0.1506])
+        cfg.q_stand = np.array([0.0, 0.9, -1.8])
+        cfg.z_stand = 0.350
+        cfg.z_body = 0.340
+        cfg.leg_offsets = {
+            lg: np.array([cfg.hip_pos[lg][0],
+                          (1 if lg in ("FL", "RL") else -1) * (0.06 + 0.1054),
+                          0.0])
+            for lg in ("FL", "FR", "RL", "RR")
+        }
+        cfg.f_max = 250.0
+        cfg.z_bounds = (0.26, 0.42)
+        cfg.swing_apex = 0.08
+        cfg.turn_radius = 0.55
+        cfg.tau_limit = np.tile(np.array([50.0, 50.0, 75.0]), 4)
+        cfg.kps = np.tile(np.array([40.0, 40.0, 60.0]), 4)
+        cfg.kds = np.tile(np.array([2.0, 2.0, 3.0]), 4)
+        cfg.mujoco_scene = "/home/zju/TO/models/scene_as2w_flat.xml"
+    else:
+        raise ValueError(f"unknown robot={robot!r}, expect go2|a2|x30|as2w")
+    return cfg
+
+
+# 相位: FL FR RL RR
+_GAIT_PHASES = {
+    "trot":  {"FL": 0.00, "FR": 0.50, "RL": 0.50, "RR": 0.00},  # 对角
+    "pace":  {"FL": 0.00, "FR": 0.50, "RL": 0.00, "RR": 0.50},  # 同侧
+    "bound": {"FL": 0.00, "FR": 0.00, "RL": 0.50, "RR": 0.50},  # 前后对
+    "walk":  {"FL": 0.00, "FR": 0.50, "RL": 0.75, "RR": 0.25},  # 四拍
+    "hop":   {"FL": 0.00, "FR": 0.00, "RL": 0.00, "RR": 0.00},  # 齐跳
+}
+
+
+def apply_gait_preset(cfg: TOConfig, gait: str) -> TOConfig:
+    """按步态类型写入相位 / 周期 / 抬腿高度等预设 (原地修改并返回 cfg)"""
+    g = gait.lower().strip()
+    if g not in _GAIT_PHASES:
+        raise ValueError(f"unknown gait={g!r}, expect {list(_GAIT_PHASES)}")
+    cfg.gait = g
+    cfg.phase_offsets = dict(_GAIT_PHASES[g])
+    cfg.hop_apex = 0.0
+
+    if g == "trot":
+        cfg.T_cycle, cfg.T_swing, cfg.T_stance = 0.42, 0.18, 0.24
+        cfg.swing_apex = 0.07
+    elif g == "pace":
+        cfg.T_cycle, cfg.T_swing, cfg.T_stance = 0.44, 0.18, 0.26
+        cfg.swing_apex = 0.07
+    elif g == "bound":
+        cfg.T_cycle, cfg.T_swing, cfg.T_stance = 0.36, 0.18, 0.18
+        cfg.swing_apex = 0.09
+        cfg.N_cycles = max(cfg.N_cycles, 12)
+    elif g == "walk":
+        # 高占空比, 始终 ≥2 足着地
+        cfg.T_cycle, cfg.T_swing, cfg.T_stance = 0.60, 0.15, 0.45
+        cfg.swing_apex = 0.05
+        cfg.N_cycles = max(8, min(cfg.N_cycles, 10))
+    elif g == "hop":
+        # 短支撑 + 长腾空 (齐腿 pronk)
+        cfg.T_cycle, cfg.T_swing, cfg.T_stance = 0.40, 0.28, 0.12
+        cfg.swing_apex = 0.11
+        cfg.hop_apex = 0.04
+        cfg.N_cycles = max(cfg.N_cycles, 12)
+        if cfg.v_cmd > 0.6:
+            cfg.v_cmd = 0.5
+    # 数值一致性
+    cfg.T_stance = cfg.T_cycle - cfg.T_swing
+    return cfg
