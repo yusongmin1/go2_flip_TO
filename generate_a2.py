@@ -26,11 +26,14 @@ def make_cfg(gait, pattern, v):
     cfg = TOConfig(pattern=pattern, v_cmd=v, gait=gait, robot="a2")
     apply_robot_preset(cfg, "a2")
     apply_gait_preset(cfg, gait)
-    # A2 更大: 抬脚略高; hop 再抬一点
+    # A2 更大: 抬脚略高; hop/bound 质心起伏也略加大
     if gait == "hop":
         cfg.swing_apex = max(cfg.swing_apex, 0.12)
-        cfg.hop_apex = 0.05
-    elif gait in ("bound", "trot", "pace"):
+        cfg.hop_apex = max(cfg.hop_apex, 0.10)
+    elif gait == "bound":
+        cfg.swing_apex = max(cfg.swing_apex, 0.09)
+        cfg.hop_apex = max(cfg.hop_apex, 0.06)
+    elif gait in ("trot", "pace"):
         cfg.swing_apex = max(cfg.swing_apex, 0.09)
     return cfg
 

@@ -534,6 +534,11 @@ def apply_gait_preset(cfg: TOConfig, gait: str) -> TOConfig:
     elif g == "bound":
         cfg.T_cycle, cfg.T_swing, cfg.T_stance = 0.36, 0.18, 0.18
         cfg.swing_apex = 0.09
+        # 前后对切换需要更大竖直/俯仰空间, 否则质心被夹扁、腿伸展异常
+        z0 = float(cfg.z_body)
+        cfg.z_bounds = (z0 - 0.12, z0 + 0.14)
+        cfg.ang_bounds = (-0.35, 0.35)
+        cfg.hop_apex = 0.05  # 周期内质心起伏幅值
         cfg.N_cycles = max(cfg.N_cycles, 12)
     elif g == "walk":
         # 高占空比, 始终 ≥2 足着地
@@ -544,7 +549,11 @@ def apply_gait_preset(cfg: TOConfig, gait: str) -> TOConfig:
         # 短支撑 + 长腾空 (齐腿 pronk)
         cfg.T_cycle, cfg.T_swing, cfg.T_stance = 0.40, 0.28, 0.12
         cfg.swing_apex = 0.11
-        cfg.hop_apex = 0.04
+        # 腾空需要明显抬高质心; 旧 z_bounds 上界只剩 ~4cm, 会把动作压扁
+        z0 = float(cfg.z_body)
+        cfg.z_bounds = (z0 - 0.12, z0 + 0.16)
+        cfg.ang_bounds = (-0.30, 0.30)
+        cfg.hop_apex = 0.08
         cfg.N_cycles = max(cfg.N_cycles, 12)
         if cfg.v_cmd > 0.6:
             cfg.v_cmd = 0.5

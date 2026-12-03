@@ -29,12 +29,16 @@ def make_cfg(robot, gait, pattern, v):
     if robot == "x30":
         cfg.swing_apex = max(cfg.swing_apex, 0.10)
         if gait == "hop":
-            cfg.hop_apex = 0.06
+            cfg.hop_apex = max(cfg.hop_apex, 0.10)
             cfg.swing_apex = 0.13
+        elif gait == "bound":
+            cfg.hop_apex = max(cfg.hop_apex, 0.06)
     if robot == "as2w":
         cfg.swing_apex = max(cfg.swing_apex, 0.08)
         if gait == "hop":
-            cfg.hop_apex = 0.04
+            cfg.hop_apex = max(cfg.hop_apex, 0.08)
+        elif gait == "bound":
+            cfg.hop_apex = max(cfg.hop_apex, 0.05)
     return cfg
 
 

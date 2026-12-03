@@ -103,19 +103,23 @@ class CentroidalPlanner:
         Xr[:-1, 1] = y_ref
         Xr[-1, 1] = y_ref[-1]
         z = np.full(self.N + 1, cfg.z_body)
-        # hop: 腾空段质心抬升, 半正弦包络
-        if C is not None and cfg.hop_apex > 1e-6:
+        # hop / bound: 质心竖直起伏 (放宽 z_bounds 后允许更大抬升)
+        if cfg.hop_apex > 1e-6:
             for k in range(self.N):
-                if C[k].sum() < 0.5:
-                    # 在整段腾空内用时间相位抬升
-                    t = self.ts[k]
-                    if cfg.in_trot(t):
-                        ph = cfg.cycle_phase(t)
-                        # swing 占 [0, duty_swing); 半正弦
-                        if ph < cfg.duty_swing:
-                            s = ph / max(cfg.duty_swing, 1e-9)
-                            z[k] = cfg.z_body + cfg.hop_apex * np.sin(np.pi * s)
+                t = self.ts[k]
+                if not cfg.in_trot(t):
+                    continue
+                ph = cfg.cycle_phase(t)
+                if cfg.gait == "hop" and C is not None and C[k].sum() < 0.5:
+                    # 腾空段半正弦抬升
+                    if ph < cfg.duty_swing:
+                        s = ph / max(cfg.duty_swing, 1e-9)
+                        z[k] = cfg.z_body + cfg.hop_apex * np.sin(np.pi * s)
+                elif cfg.gait == "bound":
+                    # 前后对各推一次 → 每周期两峰
+                    z[k] = cfg.z_body + 0.5 * cfg.hop_apex * (1.0 - np.cos(4.0 * np.pi * ph))
             z[-1] = z[-2]
+            z = np.clip(z, cfg.z_bounds[0], cfg.z_bounds[1])
         Xr[:, 2] = z
         Xr[:, 5] = yaw_arr  # yaw
         h = self.cfg.dt

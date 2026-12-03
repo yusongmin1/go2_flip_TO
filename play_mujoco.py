@@ -1,50 +1,129 @@
-"""MuJoCo sim2sim 播放器 — 多数据集运动学回放, [ ] 切换轨迹
+"""MuJoCo 多机器人 / 全数据集运动学回放
 
 用法:
   python3 play_mujoco.py
-  python3 play_mujoco.py --dir trajectories --mode kinematic
+  python3 play_mujoco.py --dir trajectories --robot a2
+  python3 play_mujoco.py --traj trajectories/hop/go2_hop_forward_v0.3.txt
 
 按键:
-  [  上一个数据集
-  ]  下一个数据集
-  R  当前轨迹重头播放
+  [ / ]     上一条 / 下一条轨迹 (当前机器人)
+  , / .     上一个 / 下一个机器人 (会重载模型)
+  1/2/3/4   直接切 go2 / a2 / x30 / as2w
+  R         当前轨迹重播
 """
 import argparse
 import glob
 import os
 import time
+
 import numpy as np
 import mujoco
 import mujoco.viewer
 from scipy.interpolate import CubicSpline
+
+from to_go2.config import TOConfig, apply_robot_preset
+from to_go2.mujoco_apply import apply_frame, wheel_angles_from_traj
 from to_go2.trajgen import load_txt
-from to_go2.config import TOConfig
 
+ROBOTS = ("go2", "a2", "x30", "as2w")
 
-# GLFW key codes
 KEY_LEFT_BRACKET = 91   # [
 KEY_RIGHT_BRACKET = 93  # ]
+KEY_COMMA = 44          # ,
+KEY_PERIOD = 46         # .
 KEY_R = 82
+KEY_1, KEY_2, KEY_3, KEY_4 = 49, 50, 51, 52
+
+CAM_DIST = {"go2": 2.8, "a2": 3.2, "x30": 3.8, "as2w": 3.0}
+
+
+def infer_robot(path: str) -> str:
+    p = os.path.realpath(path).replace("\\", "/")
+    base = os.path.basename(p).lower()
+    for r in ("as2w", "x30", "go2", "a2"):
+        if base.startswith(r + "_"):
+            return r
+    segs = set(p.split("/"))
+    for r in ("as2w", "x30", "a2", "go2"):
+        if r in segs:
+            return r
+    return "go2"
+
+
+def discover_trajs(traj_dir, extra=None, robot=None):
+    """递归收集轨迹; robot=None 时收集全部, 否则只收该机型。"""
+    paths, seen = [], set()
+
+    def add(p):
+        if not os.path.isfile(p):
+            return
+        rp = os.path.realpath(p)
+        if rp in seen:
+            return
+        if robot is not None and infer_robot(p) != robot:
+            return
+        paths.append(p)
+        seen.add(rp)
+
+    # 优先顺序: stand → trot 各方向 → 其余
+    patterns = [
+        "forward", "backward", "left", "right",
+        "forward_left", "forward_right", "backward_left", "backward_right",
+        "turn_left", "turn_right", "spin_left", "spin_right",
+    ]
+    preferred = ["go2_stand_2s.txt"]
+    for pat in patterns:
+        speeds = [0.3, 0.5, 0.6] if pat in ("left", "right") else [0.3, 0.6, 1.0]
+        preferred += [f"go2_trot_{pat}_v{s:.1f}.txt" for s in speeds]
+    for name in preferred:
+        add(os.path.join(traj_dir, name))
+
+    # 递归全部 *.txt
+    for p in sorted(glob.glob(os.path.join(traj_dir, "**", "*.txt"), recursive=True)):
+        add(p)
+
+    if extra:
+        for pat in extra:
+            matches = sorted(glob.glob(pat)) if any(c in pat for c in "*?[") else [pat]
+            for q in matches:
+                add(q)
+
+    # 按机器人分组, 组内保留发现顺序 (stand/trot 优先, 其余按路径字顺)
+    grouped = {r: [] for r in ROBOTS}
+    other = []
+    for p in paths:
+        r = infer_robot(p)
+        (grouped[r] if r in grouped else other).append(p)
+    out = []
+    for r in ROBOTS:
+        out.extend(grouped[r])
+    out.extend(other)
+    return out
 
 
 class TrajBank:
-    """多轨迹缓存 + 样条"""
-
     def __init__(self, paths):
         self.paths = list(paths)
-        self.names = [os.path.basename(p) for p in self.paths]
+        self.names = [os.path.relpath(p, "/home/zju/TO") if p.startswith("/home/zju/TO")
+                      else os.path.basename(p) for p in self.paths]
+        self.robots = [infer_robot(p) for p in self.paths]
         self._cache = {}
         self.idx = 0
 
     def __len__(self):
         return len(self.paths)
 
-    def load(self, i):
+    def indices_for(self, robot):
+        return [i for i, r in enumerate(self.robots) if r == robot]
+
+    def load(self, i, cfg):
         i = i % len(self.paths)
-        if i not in self._cache:
+        key = (i, cfg.robot)
+        if key not in self._cache:
             traj = load_txt(self.paths[i])
             ts = traj["t"]
-            self._cache[i] = {
+            wheels = wheel_angles_from_traj(traj, cfg)
+            pack = {
                 "traj": traj,
                 "ts": ts,
                 "T": float(ts[-1]),
@@ -52,162 +131,155 @@ class TrajBank:
                 "base": CubicSpline(ts, traj["base_pos"], axis=0),
                 "quat": CubicSpline(ts, traj["base_quat"], axis=0),
                 "q": CubicSpline(ts, traj["q"], axis=0),
+                "wheel": CubicSpline(ts, wheels, axis=0) if wheels is not None else None,
+                "robot": self.robots[i],
             }
-            print(f"[load] [{i}] {self.names[i]}  T={self._cache[i]['T']:.2f}s  N={len(ts)}")
-        return self._cache[i]
-
-    def current(self):
-        return self.load(self.idx)
+            self._cache[key] = pack
+            print(f"[load] [{i}] {self.names[i]}  robot={self.robots[i]}  "
+                  f"T={pack['T']:.2f}s  N={len(ts)}")
+        return self._cache[key]
 
     def name(self):
         return self.names[self.idx]
 
-    def prev(self):
-        self.idx = (self.idx - 1) % len(self.paths)
-        return self.current()
 
-    def next(self):
-        self.idx = (self.idx + 1) % len(self.paths)
-        return self.current()
+def make_cfg(robot: str) -> TOConfig:
+    cfg = TOConfig(robot=robot)
+    apply_robot_preset(cfg, robot)
+    return cfg
 
 
-def discover_trajs(traj_dir, extra=None):
-    """按 动作×速度档 固定顺序发现数据集"""
-    patterns = [
-        "forward", "backward", "left", "right",
-        "forward_left", "forward_right", "backward_left", "backward_right",
-        "turn_left", "turn_right", "spin_left", "spin_right",
-    ]
-    speeds_default = [0.3, 0.6, 1.0]
-    speeds_lateral = [0.3, 0.5, 0.6]  # 横移专用
-    preferred = ["go2_stand_2s.txt"]  # 默认关节站立 2s
-    for p in patterns:
-        speeds = speeds_lateral if p in ("left", "right") else speeds_default
-        preferred += [f"go2_trot_{p}_v{s:.1f}.txt" for s in speeds]
-    paths = []
-    seen = set()
-    for name in preferred:
-        p = os.path.join(traj_dir, name)
-        if os.path.isfile(p):
-            paths.append(p)
-            seen.add(os.path.realpath(p))
-    for p in sorted(glob.glob(os.path.join(traj_dir, "go2_trot_*_v*.txt"))):
-        rp = os.path.realpath(p)
-        if rp not in seen:
-            paths.append(p)
-            seen.add(rp)
-    if extra:
-        for p in extra:
-            if os.path.isfile(p) and os.path.realpath(p) not in seen:
-                paths.append(p)
-                seen.add(os.path.realpath(p))
-    return paths
+def play_session(bank, all_paths_by_robot, robot, start_idx, args):
+    """播放一个机器人会话; 返回 (next_robot, next_idx, action)
+    action: 'quit' | 'switch_robot' | 'continue'
+    """
+    cfg = make_cfg(robot)
+    if args.model and getattr(args, "_model_robot", robot) == robot:
+        cfg.mujoco_scene = args.model
+    ids = bank.indices_for(robot)
+    if not ids:
+        print(f"[warn] 无 {robot} 轨迹, 跳过")
+        # 切到下一个有数据的机器人
+        for r in ROBOTS:
+            if all_paths_by_robot.get(r):
+                return r, 0, "switch_robot"
+        return robot, 0, "quit"
 
+    # start_idx: 在该机器人列表中的下标
+    local = int(np.clip(start_idx, 0, len(ids) - 1))
+    bank.idx = ids[local]
 
-def main():
-    parser = argparse.ArgumentParser(description="Go2 sim2sim 多轨迹播放 ([ ] 切换)")
-    parser.add_argument("--dir", type=str, default="/home/zju/TO/trajectories")
-    parser.add_argument("--traj", type=str, nargs="*", default=None, help="额外/指定轨迹文件")
-    parser.add_argument("--model", type=str, default=None)
-    parser.add_argument("--mode", choices=["kinematic", "dynamics"], default="kinematic")
-    parser.add_argument("--realtime", type=int, default=1)
-    parser.add_argument("--loop", type=int, default=1)
-    args = parser.parse_args()
-
-    cfg = TOConfig()
-    model_path = args.model or cfg.mujoco_scene
-    paths = discover_trajs(args.dir, args.traj)
-    if not paths:
-        raise SystemExit(f"未找到轨迹文件: {args.dir}")
-
-    bank = TrajBank(paths)
-    print("数据集列表:")
-    for i, n in enumerate(bank.names):
-        print(f"  [{i}] {n}")
-    print("按键: [ 上一个 | ] 下一个 | R 重播")
-
-    model = mujoco.MjModel.from_xml_path(model_path)
+    model = mujoco.MjModel.from_xml_path(cfg.mujoco_scene)
     model.opt.timestep = cfg.sim_dt
     data = mujoco.MjData(model)
     sim_dt = cfg.sim_dt
 
     state = {
-        "t_play": 0.0,       # 当前轨迹播放时间
-        "need_reset": True,  # 切换后重置
-        "msg": "",
+        "t_play": 0.0,
+        "need_reset": True,
+        "action": "continue",  # continue | switch_robot | quit
+        "next_robot": robot,
+        "next_local": local,
     }
 
-    def apply_traj(pack, t):
-        qz = pack["quat"](t)
-        data.qpos[:3] = pack["base"](t)
-        data.qpos[3:7] = qz / np.linalg.norm(qz)
-        data.qpos[7:19] = pack["q"](t)
+    def current_local():
+        try:
+            return ids.index(bank.idx)
+        except ValueError:
+            return 0
+
+    def apply_pack(pack, t):
+        wq = pack["wheel"](t) if pack["wheel"] is not None else None
+        apply_frame(model, data, cfg, pack["base"](t), pack["quat"](t), pack["q"](t), wq)
+
+    def select_local(new_local):
+        new_local %= len(ids)
+        bank.idx = ids[new_local]
+        state["t_play"] = 0.0
+        state["need_reset"] = True
+        state["next_local"] = new_local
+        print(f"traj [{new_local + 1}/{len(ids)}] {bank.name()}")
+
+    def switch_robot(new_robot):
+        if new_robot == robot:
+            return
+        if not all_paths_by_robot.get(new_robot):
+            print(f"[skip] {new_robot} 无轨迹")
+            return
+        state["action"] = "switch_robot"
+        state["next_robot"] = new_robot
+        state["next_local"] = 0
+        print(f"robot -> {new_robot}")
 
     def on_key(keycode):
         if keycode == KEY_LEFT_BRACKET:
-            bank.prev()
-            state["t_play"] = 0.0
-            state["need_reset"] = True
-            state["msg"] = f"<- [{bank.idx}] {bank.name()}"
-            print(state["msg"])
+            select_local(current_local() - 1)
         elif keycode == KEY_RIGHT_BRACKET:
-            bank.next()
-            state["t_play"] = 0.0
-            state["need_reset"] = True
-            state["msg"] = f"-> [{bank.idx}] {bank.name()}"
-            print(state["msg"])
+            select_local(current_local() + 1)
+        elif keycode == KEY_COMMA:
+            ri = ROBOTS.index(robot)
+            for k in range(1, len(ROBOTS) + 1):
+                cand = ROBOTS[(ri - k) % len(ROBOTS)]
+                if all_paths_by_robot.get(cand):
+                    switch_robot(cand)
+                    break
+        elif keycode == KEY_PERIOD:
+            ri = ROBOTS.index(robot)
+            for k in range(1, len(ROBOTS) + 1):
+                cand = ROBOTS[(ri + k) % len(ROBOTS)]
+                if all_paths_by_robot.get(cand):
+                    switch_robot(cand)
+                    break
+        elif keycode == KEY_1:
+            switch_robot("go2")
+        elif keycode == KEY_2:
+            switch_robot("a2")
+        elif keycode == KEY_3:
+            switch_robot("x30")
+        elif keycode == KEY_4:
+            switch_robot("as2w")
         elif keycode == KEY_R:
             state["t_play"] = 0.0
             state["need_reset"] = True
-            print(f"replay [{bank.idx}] {bank.name()}")
+            print(f"replay {bank.name()}")
 
-    pack = bank.current()
-    apply_traj(pack, 0.0)
-    data.qvel[:] = 0
-    mujoco.mj_forward(model, data)
+    pack = bank.load(bank.idx, cfg)
+    apply_pack(pack, 0.0)
+
+    print(f"\n=== robot={robot}  scene={cfg.mujoco_scene}")
+    print(f"轨迹数={len(ids)}  当前: {bank.name()}")
+    print("按键: [ ] 轨迹 | , . 机器人 | 1 go2  2 a2  3 x30  4 as2w | R 重播")
 
     with mujoco.viewer.launch_passive(model, data, key_callback=on_key) as viewer:
-        # MuJoCo 默认 [ ] 会 Cycle cameras; 模型含 pie_head_depth 固定相机,
-        # 一按 ] 就会切进头部相机把自由视角锁死. 这里强制保持 FREE, 不改 lookat.
         with viewer.lock():
             viewer.cam.type = mujoco.mjtCamera.mjCAMERA_FREE
             viewer.cam.fixedcamid = -1
             viewer.cam.trackbodyid = -1
+            viewer.cam.distance = CAM_DIST.get(robot, 3.0)
+            viewer.cam.elevation = -18
+            viewer.cam.azimuth = 135
 
         step = 0
         while viewer.is_running():
-            pack = bank.current()
+            if state["action"] == "switch_robot":
+                viewer.close()
+                break
+
+            pack = bank.load(bank.idx, cfg)
             T = pack["T"]
             if state["need_reset"]:
-                apply_traj(pack, 0.0)
-                data.qvel[:] = 0
-                mujoco.mj_forward(model, data)
+                apply_pack(pack, 0.0)
                 state["need_reset"] = False
 
             t = state["t_play"]
-            if args.loop:
-                t = t % T
-            else:
-                t = min(t, T)
+            t = (t % T) if args.loop else min(t, T)
+            apply_pack(pack, t)
 
-            if args.mode == "kinematic":
-                q_prev = data.qpos[7:19].copy()
-                apply_traj(pack, t)
-                data.qvel[:3] = (pack["base"](min(t + sim_dt, T)) - data.qpos[:3]) / sim_dt
-                data.qvel[6:18] = (data.qpos[7:19] - q_prev) / sim_dt
-                mujoco.mj_forward(model, data)
-            else:
-                q_prev = data.qpos[7:19].copy()
-                apply_traj(pack, t)
-                data.qvel[:3] = 0
-                data.qvel[6:18] = (data.qpos[7:19] - q_prev) / sim_dt
-                mujoco.mj_step(model, data)
-
-            # [ ] 与 MuJoCo「Cycle cameras」冲突, 每帧强制回 FREE, 不改 lookat/方位
             with viewer.lock():
                 viewer.cam.type = mujoco.mjtCamera.mjCAMERA_FREE
                 viewer.cam.fixedcamid = -1
                 viewer.cam.trackbodyid = -1
+                viewer.cam.lookat[:] = data.qpos[:3]
                 if step % 10 == 0:
                     viewer.user_scn.ngeom = 44
                     tt = np.linspace(max(t - 1.2, 0), min(t + 1.2, T), 40)
@@ -236,6 +308,57 @@ def main():
                 time.sleep(sim_dt * 4 * 0.9)
             state["t_play"] += sim_dt
             step += 1
+
+    if state["action"] == "switch_robot":
+        return state["next_robot"], state["next_local"], "switch_robot"
+    return robot, current_local(), "quit"
+
+
+def main():
+    parser = argparse.ArgumentParser(description="多机器人 TO 轨迹播放 ([ ] 轨迹, , . 机器人)")
+    parser.add_argument("--dir", type=str, default="/home/zju/TO/trajectories")
+    parser.add_argument("--traj", type=str, nargs="*", default=None, help="额外/指定轨迹")
+    parser.add_argument("--robot", type=str, default=None, choices=list(ROBOTS),
+                        help="起始机器人 (默认: 自动选有数据的第一个)")
+    parser.add_argument("--model", type=str, default=None, help="覆盖场景 XML (一般不用)")
+    parser.add_argument("--mode", choices=["kinematic", "dynamics"], default="kinematic")
+    parser.add_argument("--realtime", type=int, default=1)
+    parser.add_argument("--loop", type=int, default=1)
+    args = parser.parse_args()
+
+    paths = discover_trajs(args.dir, args.traj, robot=None)
+    if not paths:
+        raise SystemExit(f"未找到轨迹文件: {args.dir}")
+
+    by_robot = {r: [] for r in ROBOTS}
+    for p in paths:
+        by_robot[infer_robot(p)].append(p)
+
+    print("数据集汇总:")
+    for r in ROBOTS:
+        print(f"  {r:5s}: {len(by_robot[r]):3d} 条")
+    print(f"  合计 : {len(paths):3d} 条")
+
+    bank = TrajBank(paths)
+
+    # 起始机器人
+    robot = args.robot
+    if robot is None:
+        for r in ROBOTS:
+            if by_robot[r]:
+                robot = r
+                break
+    if not by_robot.get(robot):
+        raise SystemExit(f"机器人 {robot} 无可用轨迹")
+
+    if args.model:
+        args._model_robot = robot  # 仅覆盖启动时选中的机型场景
+
+    local = 0
+    while True:
+        robot, local, action = play_session(bank, by_robot, robot, local, args)
+        if action != "switch_robot":
+            break
 
 
 if __name__ == "__main__":

@@ -57,8 +57,9 @@ python3 generate_a2.py && python3 record_a2_videos.py
 python3 generate_x30_as2w.py && python3 record_x30_as2w_videos.py
 # 轨迹/视频: trajectories|results/videos/{x30,as2w}/
 
-# 2) 播放原始轨迹 ([ / ] 切换, R 重播)
-python3 play_mujoco.py --dir trajectories/pace
+# 2) MuJoCo 播放全部轨迹 ([ ] 切轨迹, , . 或 1-4 切机器人)
+python3 play_mujoco.py
+python3 play_mujoco.py --robot a2
 
 # 3) 转为 AMP 数据集 (头尾各去 1s, 50Hz)
 python3 convert_amp_dataset.py
@@ -68,6 +69,58 @@ python3 play_amp_mujoco.py
 
 # 5) 关节速度图
 python3 plot_dq.py
+```
+
+## MuJoCo 播放
+
+### 原始 TO 轨迹 (`play_mujoco.py`)
+
+默认**递归加载** `trajectories/` 下全部数据集（Go2 / A2 / X30 / AS2-W），并按机器人自动切换场景。
+
+| 按键 | 功能 |
+|------|------|
+| `[` / `]` | 上一条 / 下一条轨迹（当前机器人） |
+| `,` / `.` | 上一个 / 下一个机器人（重载模型） |
+| `1` `2` `3` `4` | 直接切到 go2 / a2 / x30 / as2w |
+| `R` | 当前轨迹重播 |
+
+```bash
+cd /home/zju/TO
+
+# 播放全部数据集 (启动后可用 , . 或 1-4 切机器人)
+python3 play_mujoco.py
+
+# 指定起始机器人
+python3 play_mujoco.py --robot a2
+python3 play_mujoco.py --robot x30
+python3 play_mujoco.py --robot as2w
+
+# 只扫某个子目录
+python3 play_mujoco.py --dir trajectories/pace
+python3 play_mujoco.py --dir trajectories/a2/bound --robot a2
+
+# 指定单条 / 多条
+python3 play_mujoco.py --traj trajectories/hop/go2_hop_forward_v0.3.txt
+python3 play_mujoco.py --traj trajectories/x30/hop/x30_hop_forward_v0.3.txt
+
+# 可选参数
+#   --mode kinematic|dynamics   默认 kinematic
+#   --realtime 1                实时播放
+#   --loop 1                    播完循环
+#   --model path.xml            覆盖启动机型的场景 XML
+```
+
+### AMP 数据集 (`play_amp_mujoco.py`)
+
+```bash
+cd /home/zju/TO
+
+# 播放 datasets/ 下全部 AMP mocap
+python3 play_amp_mujoco.py
+python3 play_amp_mujoco.py --dir datasets
+
+# 指定某条 motion
+python3 play_amp_mujoco.py --motion datasets/go2_trot_forward_v0.6.txt
 ```
 
 ## 原始 TO 轨迹格式 (`trajectories/`)
@@ -138,8 +191,9 @@ cp /home/zju/TO/datasets/*.txt /home/zju/My_unitree_go2_gym/datasets/mocap_motio
 
 | 键 | 功能 |
 |----|------|
-| `[` | 上一个数据集 |
-| `]` | 下一个数据集 |
+| `[` / `]` | 上一条 / 下一条轨迹 |
+| `,` / `.` | 上一个 / 下一个机器人 |
+| `1`–`4` | go2 / a2 / x30 / as2w |
 | `R` | 当前轨迹重播 |
 
 （MuJoCo 默认也会用 `[`/`]` 切固定相机；播放器会强制保持自由相机。）
