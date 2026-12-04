@@ -36,8 +36,10 @@ class TOConfig:
     phase_offsets: dict = field(default_factory=lambda: {
         "FL": 0.0, "FR": 0.5, "RL": 0.5, "RR": 0.0,
     })
-    # hop 腾空时质心额外抬升 (m); 其它步态为 0
+    # hop/bound: 质心竖直抬升幅值 (m); 其它步态为 0
     hop_apex: float = 0.0
+    # bound: 俯仰振荡幅值 (rad); 后支撑抬头 / 前支撑低头
+    pitch_amp: float = 0.0
     # 规划关节角 → MuJoCo 关节角符号 (X30 轴反向为 -1)
     joint_sign: np.ndarray = field(default_factory=lambda: np.ones(3))
     # MuJoCo 腿名前缀顺序, 与 leg_order 一一对应 (X30 用 HL/HR)
@@ -524,6 +526,7 @@ def apply_gait_preset(cfg: TOConfig, gait: str) -> TOConfig:
     cfg.gait = g
     cfg.phase_offsets = dict(_GAIT_PHASES[g])
     cfg.hop_apex = 0.0
+    cfg.pitch_amp = 0.0
 
     if g == "trot":
         cfg.T_cycle, cfg.T_swing, cfg.T_stance = 0.42, 0.18, 0.24
@@ -532,13 +535,16 @@ def apply_gait_preset(cfg: TOConfig, gait: str) -> TOConfig:
         cfg.T_cycle, cfg.T_swing, cfg.T_stance = 0.44, 0.18, 0.26
         cfg.swing_apex = 0.07
     elif g == "bound":
-        cfg.T_cycle, cfg.T_swing, cfg.T_stance = 0.36, 0.18, 0.18
+        # 支撑 ≥ 摆动 → 前后对交替, 始终至少 2 足着地 (禁止四腿腾空)
+        cfg.T_cycle, cfg.T_swing, cfg.T_stance = 0.38, 0.18, 0.20
         cfg.swing_apex = 0.09
-        # 前后对切换需要更大竖直/俯仰空间, 否则质心被夹扁、腿伸展异常
         z0 = float(cfg.z_body)
-        cfg.z_bounds = (z0 - 0.12, z0 + 0.14)
-        cfg.ang_bounds = (-0.35, 0.35)
-        cfg.hop_apex = 0.05  # 周期内质心起伏幅值
+        cfg.z_bounds = (z0 - 0.14, z0 + 0.16)
+        cfg.ang_bounds = (-0.40, 0.40)
+        cfg.hop_apex = 0.05   # 质心竖直起伏
+        cfg.pitch_amp = 0.12  # ~7°, 轻微点头/抬头
+        cfg.T_startup = max(cfg.T_startup, 0.70)  # 起步多留一点淡入
+        cfg.T_settle = max(cfg.T_settle, 0.80)
         cfg.N_cycles = max(cfg.N_cycles, 12)
     elif g == "walk":
         # 高占空比, 始终 ≥2 足着地

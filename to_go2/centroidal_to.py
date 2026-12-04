@@ -103,24 +103,43 @@ class CentroidalPlanner:
         Xr[:-1, 1] = y_ref
         Xr[-1, 1] = y_ref[-1]
         z = np.full(self.N + 1, cfg.z_body)
-        # hop / bound: 质心竖直起伏 (放宽 z_bounds 后允许更大抬升)
-        if cfg.hop_apex > 1e-6:
+        pitch = np.zeros(self.N + 1)
+        # hop / bound: 质心竖直起伏 + bound 俯仰; 头尾 smoothstep 淡入淡出
+        T_fade = max(getattr(cfg, "T_startup", 0.5), 0.6)
+
+        def _edge_fade(t):
+            """1 在中间, 0 在 t_trot0 / t_trot1 边界 (smoothstep)"""
+            if t < cfg.t_trot0 or t >= cfg.t_trot1:
+                return 0.0
+            u_in = (t - cfg.t_trot0) / T_fade
+            u_out = (cfg.t_trot1 - t) / T_fade
+            def sm(u):
+                u = float(np.clip(u, 0.0, 1.0))
+                return u * u * (3.0 - 2.0 * u)
+            return min(sm(u_in), sm(u_out))
+
+        if cfg.hop_apex > 1e-6 or abs(cfg.pitch_amp) > 1e-6:
             for k in range(self.N):
                 t = self.ts[k]
-                if not cfg.in_trot(t):
+                fade = _edge_fade(t)
+                if fade < 1e-6:
                     continue
                 ph = cfg.cycle_phase(t)
                 if cfg.gait == "hop" and C is not None and C[k].sum() < 0.5:
-                    # 腾空段半正弦抬升
                     if ph < cfg.duty_swing:
                         s = ph / max(cfg.duty_swing, 1e-9)
-                        z[k] = cfg.z_body + cfg.hop_apex * np.sin(np.pi * s)
+                        z[k] = cfg.z_body + fade * cfg.hop_apex * np.sin(np.pi * s)
                 elif cfg.gait == "bound":
-                    # 前后对各推一次 → 每周期两峰
-                    z[k] = cfg.z_body + 0.5 * cfg.hop_apex * (1.0 - np.cos(4.0 * np.pi * ph))
+                    # 仅随前后推蹬起伏, 不再叠四腿腾空抬升
+                    dz = 0.5 * cfg.hop_apex * (1.0 - np.cos(4.0 * np.pi * ph))
+                    z[k] = cfg.z_body + fade * dz
+                    pitch[k] = fade * cfg.pitch_amp * np.sin(2.0 * np.pi * ph)
             z[-1] = z[-2]
+            pitch[-1] = pitch[-2]
             z = np.clip(z, cfg.z_bounds[0], cfg.z_bounds[1])
+            pitch = np.clip(pitch, cfg.ang_bounds[0], cfg.ang_bounds[1])
         Xr[:, 2] = z
+        Xr[:, 4] = pitch  # pitch (roll 仍为 0)
         Xr[:, 5] = yaw_arr  # yaw
         h = self.cfg.dt
         Xr[:-1, 6] = np.gradient(x_ref, h)
@@ -128,6 +147,7 @@ class CentroidalPlanner:
         Xr[:-1, 7] = np.gradient(y_ref, h)
         Xr[-1, 7] = Xr[-2, 7]
         Xr[:, 8] = np.gradient(z, h)  # vz
+        Xr[:, 10] = np.gradient(pitch, h)  # wy ≈ pitch rate
         Xr[:, 11] = np.gradient(yaw_arr, h)
         return Xr
 

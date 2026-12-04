@@ -32,7 +32,8 @@ def make_cfg(gait, pattern, v):
         cfg.hop_apex = max(cfg.hop_apex, 0.10)
     elif gait == "bound":
         cfg.swing_apex = max(cfg.swing_apex, 0.09)
-        cfg.hop_apex = max(cfg.hop_apex, 0.06)
+        cfg.hop_apex = max(cfg.hop_apex, 0.055)
+        cfg.pitch_amp = max(cfg.pitch_amp, 0.11)
     elif gait in ("trot", "pace"):
         cfg.swing_apex = max(cfg.swing_apex, 0.09)
     return cfg

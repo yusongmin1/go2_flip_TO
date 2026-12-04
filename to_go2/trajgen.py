@@ -6,7 +6,7 @@
 import numpy as np
 from .config import TOConfig
 from .bezier import foot_world
-from .kinematics import leg_ik, rpy_to_rot, rot_to_quat
+from .kinematics import leg_ik, rpy_to_rot, rot_to_quat, quat_to_rot
 from .centroidal_to import CentroidalPlanner
 
 class TrajGenerator:
@@ -99,33 +99,40 @@ class TrajGenerator:
         q1 = self.q[k1].copy()
         feet1 = self.feet[k1].copy()
 
+        keep_pitch = abs(getattr(cfg, "pitch_amp", 0.0)) > 1e-6
         for k in range(k0, k1 + 1):
             t = ts[k]
             s = float(np.clip((t - cfg.t_trot0) / T_up, 0.0, 1.0))
             sm = s * s * (3.0 - 2.0 * s)
-            # 基座/姿态/关节: stand → 小跑终点状态 (时间平滑)
-            # 足端: 用贝塞尔真实轨迹 (与站立锚点连续), 避免脚穿透
+            # 基座/姿态/关节: stand → 步态终点状态 (时间平滑)
             self.base[k] = base0 * (1 - sm) + base1 * sm
             self.quat[k] = self._slerp(quat0, quat1, sm)
             self.q[k] = q0 * (1 - sm) + q1 * sm
             for i, leg in enumerate(cfg.leg_order):
                 p_bez = foot_world(t, leg, cfg)
-                # 足端也从站立足位平滑接到贝塞尔, 双保险
                 self.feet[k, i] = feet0[i] * (1 - sm) + p_bez * sm
-                self.feet[k, i, 2] = max(cfg.foot_radius, self.feet[k, i, 2])
-            # 用插值后的基座+足端重解 IK, 保证运动学一致 (覆盖纯关节 lerp)
-            # 过渡前半用 lerp q 更稳, 后半用 IK; 这里统一 IK
-            w, x, y, z = self.quat[k]
-            # yaw-only 旋转 (消除数值 roll/pitch)
-            yaw = np.arctan2(2 * (w * z + x * y), 1 - 2 * (y * y + z * z))
-            Rwb = rpy_to_rot(np.array([0.0, 0.0, yaw]))
-            self.quat[k] = rot_to_quat(Rwb)
-            if np.dot(self.quat[k], quat0) < 0:
-                self.quat[k] = -self.quat[k]
+                # 起步前段压低抬脚, 避免一开跑就像四腿离地
+                z_ref = max(cfg.foot_radius, self.feet[k, i, 2])
+                self.feet[k, i, 2] = cfg.foot_radius + sm * (z_ref - cfg.foot_radius)
+            if k < N:
+                # 接触: 足端接近地面则视为支撑
+                self.C[k] = np.array([
+                    1.0 if (self.feet[k, i, 2] - cfg.foot_radius) < 0.012 else 0.0
+                    for i in range(4)
+                ])
+            # bound 等保留俯仰; 其它步态压成 yaw-only 更稳
+            if keep_pitch:
+                Rwb = quat_to_rot(self.quat[k])
+            else:
+                w, x, y, z = self.quat[k]
+                yaw = np.arctan2(2 * (w * z + x * y), 1 - 2 * (y * y + z * z))
+                Rwb = rpy_to_rot(np.array([0.0, 0.0, yaw]))
+                self.quat[k] = rot_to_quat(Rwb)
+                if np.dot(self.quat[k], quat0) < 0:
+                    self.quat[k] = -self.quat[k]
             for i, leg in enumerate(cfg.leg_order):
                 p_b = Rwb.T @ (self.feet[k, i] - self.base[k])
                 q_ik = leg_ik(p_b, leg, cfg)
-                # 与 home/目标再混一次, 避免 IK 在过渡初期外摆过大
                 self.q[k, 3 * i:3 * i + 3] = q0[3 * i:3 * i + 3] * (1 - sm) + q_ik * sm
 
     def _settle_to_default(self):
@@ -133,31 +140,26 @@ class TrajGenerator:
         cfg = self.cfg
         ts = self.cp.ts
         N = self.cp.N
-        # 归位起点: t_trot1
-        k0 = int(np.searchsorted(ts, cfg.t_trot1))
+        # 归位起点: 最后一帧仍在运动窗内 (淡出后俯仰≈0), 避免 t_trot1 处突变
+        k0 = int(np.searchsorted(ts, cfg.t_trot1)) - 1
         k0 = min(max(k0, 0), N)
-        T_set = min(cfg.T_settle, cfg.t_stand1)
+        t_set0 = float(ts[k0])
+        T_set = min(cfg.T_settle, max(cfg.t_stand1, 1e-3))
         if T_set < 1e-6:
             return
 
-        # 末小跑状态
-        yaw_f = float(np.arctan2(
-            2 * (self.quat[k0, 0] * self.quat[k0, 3] + self.quat[k0, 1] * self.quat[k0, 2]),
-            1 - 2 * (self.quat[k0, 2] ** 2 + self.quat[k0, 3] ** 2),
-        ))
-        # 若规划器有名义偏航, 优先用 (避免 quat 歧义)
         yaw_f = cfg.yaw_nom(cfg.t_trot1)
         R2 = cfg._rot2(yaw_f)
         Rwb_f = rpy_to_rot(np.array([0.0, 0.0, yaw_f]))
 
-        # 目标足端: 以末锚点质心为中心, 摆成 home 足位
+        # 目标足端: 以末锚点为中心, 摆成 home 足位
         anchors = self.feet[k0].copy()
         ctr = anchors[:, :2].mean(axis=0)
         pb = {lg: cfg.stand_foot_body(lg) for lg in cfg.leg_order}
-        # mean body xy of stand feet ≈ 0
         base_xy_tgt = ctr - R2 @ np.mean([pb[lg][:2] for lg in cfg.leg_order], axis=0)
         base_z_tgt = cfg.z_stand
         base0 = self.base[k0].copy()
+        quat0 = self.quat[k0].copy()
         base_tgt = np.array([base_xy_tgt[0], base_xy_tgt[1], base_z_tgt])
         feet_tgt = np.zeros((4, 3))
         for i, lg in enumerate(cfg.leg_order):
@@ -165,33 +167,35 @@ class TrajGenerator:
             feet_tgt[i, 2] = cfg.foot_radius
 
         quat_tgt = rot_to_quat(Rwb_f)
-        # 统一 quat 符号与起点连续
-        if np.dot(quat_tgt, self.quat[k0]) < 0:
+        if np.dot(quat_tgt, quat0) < 0:
             quat_tgt = -quat_tgt
 
-        lift = 0.025  # 归位时相对触地高度微抬
+        # 归位: 四足贴地滑到 home, 绝不四腿同时抬离地面
         for k in range(k0, N + 1):
             t = ts[k]
-            s = float(np.clip((t - cfg.t_trot1) / T_set, 0.0, 1.0))
+            s = float(np.clip((t - t_set0) / T_set, 0.0, 1.0))
             sm = s * s * (3.0 - 2.0 * s)
-            # 基座: 位置插值, 姿态滚俯→0、偏航保持
             self.base[k] = base0 * (1 - sm) + base_tgt * sm
-            self.quat[k] = self._slerp(self.quat[k0], quat_tgt, sm)
-            Rwb = rpy_to_rot(np.array([0.0, 0.0, yaw_f]))  # settle 过程滚俯为 0
-            # 足端: 平面插值 + 中段抬脚 (相对 foot_radius)
-            z_up = cfg.foot_radius + lift * np.sin(np.pi * sm) ** 2
+            self.quat[k] = self._slerp(quat0, quat_tgt, sm)
+            Rwb = quat_to_rot(self.quat[k])
             for i in range(4):
-                xy = anchors[i, :2] * (1 - sm) + feet_tgt[i, :2] * sm
-                self.feet[k, i] = np.array([xy[0], xy[1], z_up])
+                # 摆动足先落到地面再水平滑动
+                xy0 = anchors[i, :2]
+                z0 = float(anchors[i, 2])
+                xy1 = feet_tgt[i, :2]
+                xy = xy0 * (1 - sm) + xy1 * sm
+                z = z0 * (1 - sm) + cfg.foot_radius * sm
+                z = max(cfg.foot_radius, min(z, z0))  # 只许下落、不许再抬高
+                self.feet[k, i] = np.array([xy[0], xy[1], z])
                 p_b = Rwb.T @ (self.feet[k, i] - self.base[k])
                 self.q[k, 3 * i:3 * i + 3] = leg_ik(p_b, cfg.leg_order[i], cfg)
             if k < N:
-                self.C[k] = np.array([0.0 if (z_up - cfg.foot_radius) > 0.01 else 1.0] * 4)
+                self.C[k] = np.ones(4)
 
         # settle 结束后锁死 home
         for k in range(k0, N + 1):
             t = ts[k]
-            if t < cfg.t_trot1 + T_set - 1e-9:
+            if t < t_set0 + T_set - 1e-9:
                 continue
             self.base[k] = base_tgt
             self.quat[k] = quat_tgt
