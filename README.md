@@ -105,7 +105,8 @@ python3 play_mujoco.py --traj trajectories/x30/hop/x30_hop_forward_v0.3.txt
 
 # 可选参数
 #   --mode kinematic|dynamics   默认 kinematic
-#   --realtime 1                实时播放
+#   --realtime 1                墙钟原速播放 (推荐)
+#   --speed 1.5                 倍速
 #   --loop 1                    播完循环
 #   --model path.xml            覆盖启动机型的场景 XML
 ```

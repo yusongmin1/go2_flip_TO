@@ -154,12 +154,16 @@ class TrajGenerator:
 
         # 目标足端: 以末锚点为中心, 摆成 home 足位
         anchors = self.feet[k0].copy()
+        # 收步前先把还在空中的脚投影到地面, 避免带着悬空足去滑步
+        anchors[:, 2] = cfg.foot_radius
         ctr = anchors[:, :2].mean(axis=0)
         pb = {lg: cfg.stand_foot_body(lg) for lg in cfg.leg_order}
         base_xy_tgt = ctr - R2 @ np.mean([pb[lg][:2] for lg in cfg.leg_order], axis=0)
         base_z_tgt = cfg.z_stand
         base0 = self.base[k0].copy()
         quat0 = self.quat[k0].copy()
+        # 若末帧有悬空足, 基座高度先回到站立附近, 减少收腿突兀
+        base0[2] = 0.7 * base0[2] + 0.3 * base_z_tgt
         base_tgt = np.array([base_xy_tgt[0], base_xy_tgt[1], base_z_tgt])
         feet_tgt = np.zeros((4, 3))
         for i, lg in enumerate(cfg.leg_order):
@@ -170,23 +174,27 @@ class TrajGenerator:
         if np.dot(quat_tgt, quat0) < 0:
             quat_tgt = -quat_tgt
 
-        # 归位: 四足贴地滑到 home, 绝不四腿同时抬离地面
+        # 归位两段: 前 25% 只把脚落到地面并稳住; 后 75% 贴地滑到 home
         for k in range(k0, N + 1):
             t = ts[k]
             s = float(np.clip((t - t_set0) / T_set, 0.0, 1.0))
             sm = s * s * (3.0 - 2.0 * s)
+            # 落地权重: 前段快速落地
+            plant = float(np.clip(s / 0.25, 0.0, 1.0))
+            plant = plant * plant * (3.0 - 2.0 * plant)
+            slide = float(np.clip((s - 0.25) / 0.75, 0.0, 1.0))
+            slide = slide * slide * (3.0 - 2.0 * slide)
+
             self.base[k] = base0 * (1 - sm) + base_tgt * sm
             self.quat[k] = self._slerp(quat0, quat_tgt, sm)
             Rwb = quat_to_rot(self.quat[k])
+            raw = self.feet[k0]  # 原始末帧 (可能有摆动足抬起)
             for i in range(4):
-                # 摆动足先落到地面再水平滑动
-                xy0 = anchors[i, :2]
-                z0 = float(anchors[i, 2])
-                xy1 = feet_tgt[i, :2]
-                xy = xy0 * (1 - sm) + xy1 * sm
-                z = z0 * (1 - sm) + cfg.foot_radius * sm
-                z = max(cfg.foot_radius, min(z, z0))  # 只许下落、不许再抬高
-                self.feet[k, i] = np.array([xy[0], xy[1], z])
+                # 1) 原位落到地面  2) 再水平滑到 home
+                xy_plant = raw[i, :2]
+                z_plant = raw[i, 2] * (1 - plant) + cfg.foot_radius * plant
+                xy = xy_plant * (1 - slide) + feet_tgt[i, :2] * slide
+                self.feet[k, i] = np.array([xy[0], xy[1], max(cfg.foot_radius, z_plant)])
                 p_b = Rwb.T @ (self.feet[k, i] - self.base[k])
                 self.q[k, 3 * i:3 * i + 3] = leg_ik(p_b, cfg.leg_order[i], cfg)
             if k < N:

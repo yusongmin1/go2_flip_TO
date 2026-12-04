@@ -172,7 +172,6 @@ def play_session(bank, all_paths_by_robot, robot, start_idx, args):
     model = mujoco.MjModel.from_xml_path(cfg.mujoco_scene)
     model.opt.timestep = cfg.sim_dt
     data = mujoco.MjData(model)
-    sim_dt = cfg.sim_dt
 
     state = {
         "t_play": 0.0,
@@ -180,7 +179,11 @@ def play_session(bank, all_paths_by_robot, robot, start_idx, args):
         "action": "continue",  # continue | switch_robot | quit
         "next_robot": robot,
         "next_local": local,
+        "wall0": time.perf_counter(),  # 墙钟原点, 用于原速同步
     }
+    speed = max(float(getattr(args, "speed", 1.0)), 1e-3)
+    # 运动学回放按显示帧率推进即可, 不必跟 500Hz sim_dt
+    display_dt = 1.0 / 60.0
 
     def current_local():
         try:
@@ -192,11 +195,15 @@ def play_session(bank, all_paths_by_robot, robot, start_idx, args):
         wq = pack["wheel"](t) if pack["wheel"] is not None else None
         apply_frame(model, data, cfg, pack["base"](t), pack["quat"](t), pack["q"](t), wq)
 
+    def reset_clock(t0=0.0):
+        state["t_play"] = t0
+        state["wall0"] = time.perf_counter() - t0 / speed
+        state["need_reset"] = True
+
     def select_local(new_local):
         new_local %= len(ids)
         bank.idx = ids[new_local]
-        state["t_play"] = 0.0
-        state["need_reset"] = True
+        reset_clock(0.0)
         state["next_local"] = new_local
         print(f"traj [{new_local + 1}/{len(ids)}] {bank.name()}")
 
@@ -239,8 +246,7 @@ def play_session(bank, all_paths_by_robot, robot, start_idx, args):
         elif keycode == KEY_4:
             switch_robot("as2w")
         elif keycode == KEY_R:
-            state["t_play"] = 0.0
-            state["need_reset"] = True
+            reset_clock(0.0)
             print(f"replay {bank.name()}")
 
     pack = bank.load(bank.idx, cfg)
@@ -270,9 +276,23 @@ def play_session(bank, all_paths_by_robot, robot, start_idx, args):
             if state["need_reset"]:
                 apply_pack(pack, 0.0)
                 state["need_reset"] = False
+                state["wall0"] = time.perf_counter() - state["t_play"] / speed
+
+            # 墙钟对齐: t_play = speed * (now - wall0), 避免 sleep+渲染叠加导致越播越慢
+            if args.realtime:
+                state["t_play"] = (time.perf_counter() - state["wall0"]) * speed
+            else:
+                state["t_play"] += display_dt
 
             t = state["t_play"]
-            t = (t % T) if args.loop else min(t, T)
+            if args.loop:
+                if T > 1e-9 and t >= T:
+                    # 循环时重锚定墙钟, 防止 t 无限增大
+                    t = t % T
+                    state["t_play"] = t
+                    state["wall0"] = time.perf_counter() - t / speed
+            else:
+                t = min(t, T)
             apply_pack(pack, t)
 
             with viewer.lock():
@@ -280,7 +300,7 @@ def play_session(bank, all_paths_by_robot, robot, start_idx, args):
                 viewer.cam.fixedcamid = -1
                 viewer.cam.trackbodyid = -1
                 viewer.cam.lookat[:] = data.qpos[:3]
-                if step % 10 == 0:
+                if step % 2 == 0:
                     viewer.user_scn.ngeom = 44
                     tt = np.linspace(max(t - 1.2, 0), min(t + 1.2, T), 40)
                     for j, tv in enumerate(tt):
@@ -304,9 +324,12 @@ def play_session(bank, all_paths_by_robot, robot, start_idx, args):
                         )
 
             viewer.sync()
-            if args.realtime and step % 4 == 0:
-                time.sleep(sim_dt * 4 * 0.9)
-            state["t_play"] += sim_dt
+            # 只睡到下一显示帧, 渲染超时则跳帧追赶 (不再额外拖慢)
+            if args.realtime:
+                next_wall = state["wall0"] + (t + display_dt) / speed
+                delay = next_wall - time.perf_counter()
+                if delay > 0.0005:
+                    time.sleep(delay)
             step += 1
 
     if state["action"] == "switch_robot":
@@ -322,7 +345,8 @@ def main():
                         help="起始机器人 (默认: 自动选有数据的第一个)")
     parser.add_argument("--model", type=str, default=None, help="覆盖场景 XML (一般不用)")
     parser.add_argument("--mode", choices=["kinematic", "dynamics"], default="kinematic")
-    parser.add_argument("--realtime", type=int, default=1)
+    parser.add_argument("--realtime", type=int, default=1, help="1=按墙钟原速播放")
+    parser.add_argument("--speed", type=float, default=1.0, help="播放倍速, 如 1.5 / 2")
     parser.add_argument("--loop", type=int, default=1)
     args = parser.parse_args()
 
