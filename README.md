@@ -1,6 +1,8 @@
-# Unitree Go2 Trajectory Optimization (TO)
+# Multi-Robot Trajectory Optimization (TO)
 
-用轨迹优化 + 足端贝塞尔曲线生成 Go2 全向小跑 / 转弯 / 原地转参考轨迹，供 MuJoCo 运动学回放与 AMP 模仿学习使用。
+用轨迹优化 + 足端贝塞尔曲线，为多款四足 / 轮足生成参考轨迹，供 MuJoCo 运动学回放与 AMP 模仿学习使用。
+
+支持 **Unitree Go2 / A2 / AS2-W（轮足）** 与 **Deep Robotics X30**；步态含 trot / pace / bound / walk / hop，以及全向移动与转弯。
 
 ## 功能概览
 
@@ -17,7 +19,7 @@
 ```
 TO/
 ├── to_go2/                 # 规划核心 (config / bezier / IK / centroidal / trajgen)
-├── models/                 # MuJoCo 场景 (引用本地 Go2 XML)
+├── models/                 # MuJoCo 场景 (go2 / a2 / x30 / as2w)
 ├── trajectories/           # 原始 TO 轨迹 (.txt, 50 Hz)
 ├── datasets/               # AMP 格式 mocap (掐头去尾后导出)
 ├── results/dq_plots/       # 关节速度曲线
@@ -36,8 +38,8 @@ TO/
 
 ## 环境依赖
 
-- Python 3, `numpy`, `scipy`, `mujoco`, `matplotlib`
-- 本地 Go2 模型：`/home/zju/My_unitree_go2_gym/resources/robots/go2/go2/go2.xml`
+- Python 3, `numpy`, `scipy`, `mujoco`, `matplotlib`, `imageio`
+- 机器人模型已纳入本仓库 `models/`（及 `third_party/` 网格）；Go2 也可指向本地：`/home/zju/My_unitree_go2_gym/resources/robots/go2/go2/go2.xml`
 
 ## 快速开始
 
@@ -208,6 +210,15 @@ cp /home/zju/TO/datasets/*.txt /home/zju/My_unitree_go2_gym/datasets/mocap_motio
 | `T_cycle / T_swing / T_stance` | 步态周期与相时长 |
 | `q_stand / z_stand` | 默认站立 |
 | `T_startup / T_settle` | 起步过渡 / 结束归位时长 |
+
+## TODO 
+
+- [ ] 是否符和物理规律
+- [ ] 终止时刻还在插值
+- [ ] 速度大了，步态规划有点不合理
+- [ ] 步频稍微快一点
+- [ ] 数据集各个部分占比不合理 
+
 
 ## License
 
