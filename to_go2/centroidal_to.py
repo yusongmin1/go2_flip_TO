@@ -73,6 +73,7 @@ class CentroidalPlanner:
         x_sway = np.zeros(self.N)
         y_sway = np.zeros(self.N)
         mg = self.dyn.m * 9.81
+        lim_xy, step_xy = 0.06, 0.05
         for _ in range(n_sway_iter):
             Xr = self._assemble(x_ref + x_sway, y_ref + y_sway, yaw_arr)
             U, _, _ = self.allocate_forces(Xr, C, F)
@@ -84,11 +85,10 @@ class CentroidalPlanner:
                     if C[k, i] > 0:
                         tau += np.cross(F[k, i] - com, U[k, 3 * i:3 * i + 3])
                 tau_res[k] = tau
-            # τx → 调 y; τy → 调 -x (LIPM)
-            dy = np.clip(tau_res[:, 0] / mg, -0.05, 0.05)
-            dx = np.clip(-tau_res[:, 1] / mg, -0.05, 0.05)
-            y_sway = np.clip(y_sway + self._smooth(dy, fc=0.05), -0.06, 0.06)
-            x_sway = np.clip(x_sway + self._smooth(dx, fc=0.05), -0.06, 0.06)
+            dy = np.clip(tau_res[:, 0] / mg, -step_xy, step_xy)
+            dx = np.clip(-tau_res[:, 1] / mg, -step_xy, step_xy)
+            y_sway = np.clip(y_sway + self._smooth(dy, fc=0.05), -lim_xy, lim_xy)
+            x_sway = np.clip(x_sway + self._smooth(dx, fc=0.05), -lim_xy, lim_xy)
 
         Xr = self._assemble(x_ref + x_sway, y_ref + y_sway, yaw_arr, C)
         self.y_sway = y_sway
@@ -104,18 +104,18 @@ class CentroidalPlanner:
         Xr[-1, 1] = y_ref[-1]
         z = np.full(self.N + 1, cfg.z_body)
         pitch = np.zeros(self.N + 1)
-        # hop / bound: 质心竖直起伏 + bound 俯仰; 头尾 smoothstep 淡入淡出
         T_fade = max(getattr(cfg, "T_startup", 0.5), 0.6)
 
         def _edge_fade(t):
-            """1 在中间, 0 在 t_trot0 / t_trot1 边界 (smoothstep)"""
             if t < cfg.t_trot0 or t >= cfg.t_trot1:
                 return 0.0
             u_in = (t - cfg.t_trot0) / T_fade
             u_out = (cfg.t_trot1 - t) / T_fade
+
             def sm(u):
                 u = float(np.clip(u, 0.0, 1.0))
                 return u * u * (3.0 - 2.0 * u)
+
             return min(sm(u_in), sm(u_out))
 
         if cfg.hop_apex > 1e-6 or abs(cfg.pitch_amp) > 1e-6:
@@ -129,27 +129,28 @@ class CentroidalPlanner:
                     if ph < cfg.duty_swing:
                         s = ph / max(cfg.duty_swing, 1e-9)
                         z[k] = cfg.z_body + fade * cfg.hop_apex * np.sin(np.pi * s)
-                elif cfg.gait == "bound":
-                    # 仅随前后推蹬起伏, 不再叠四腿腾空抬升
-                    dz = 0.5 * cfg.hop_apex * (1.0 - np.cos(4.0 * np.pi * ph))
-                    z[k] = cfg.z_body + fade * dz
+                elif abs(cfg.pitch_amp) > 1e-6:
                     pitch[k] = fade * cfg.pitch_amp * np.sin(2.0 * np.pi * ph)
             z[-1] = z[-2]
             pitch[-1] = pitch[-2]
             z = np.clip(z, cfg.z_bounds[0], cfg.z_bounds[1])
             pitch = np.clip(pitch, cfg.ang_bounds[0], cfg.ang_bounds[1])
         Xr[:, 2] = z
-        Xr[:, 4] = pitch  # pitch (roll 仍为 0)
-        Xr[:, 5] = yaw_arr  # yaw
+        Xr[:, 4] = pitch
+        Xr[:, 5] = yaw_arr
+        self._fill_velocities(Xr, x_ref, y_ref, yaw_arr)
+        return Xr
+
+    def _fill_velocities(self, Xr, x_ref, y_ref, yaw_arr):
         h = self.cfg.dt
         Xr[:-1, 6] = np.gradient(x_ref, h)
         Xr[-1, 6] = Xr[-2, 6]
         Xr[:-1, 7] = np.gradient(y_ref, h)
         Xr[-1, 7] = Xr[-2, 7]
-        Xr[:, 8] = np.gradient(z, h)  # vz
-        Xr[:, 10] = np.gradient(pitch, h)  # wy ≈ pitch rate
+        Xr[:, 8] = np.gradient(Xr[:, 2], h)
+        Xr[:, 9] = np.gradient(Xr[:, 3], h)
+        Xr[:, 10] = np.gradient(Xr[:, 4], h)
         Xr[:, 11] = np.gradient(yaw_arr, h)
-        return Xr
 
     def allocate_forces(self, Xr, C, F):
         cfg = self.cfg
@@ -171,37 +172,55 @@ class CentroidalPlanner:
             idx = [i for i in range(4) if C[k, i] > 0]
             if not idx:
                 continue
+            f_des = self.dyn.m * (a - g)
             A_eq = np.zeros((6, 3 * len(idx)))
             for j, i in enumerate(idx):
                 A_eq[0:3, 3 * j:3 * j + 3] = np.eye(3)
                 A_eq[3:6, 3 * j:3 * j + 3] = _skew(F[k, i] - com)
-            b_eq = np.concatenate([self.dyn.m * (a - g), tau_ref])
-            w_f = np.tile(np.array([1.0, 30.0, 0.1]), len(idx))
+            b_eq = np.concatenate([f_des, tau_ref])
+            w_f = np.tile(np.array([1.0, 1.0, 0.05]), len(idx))
             W = np.diag(1.0 / w_f)
             M = A_eq @ W @ A_eq.T + 1e-6 * np.eye(6)
             f = W @ A_eq.T @ np.linalg.solve(M, b_eq)
             f_all = np.zeros((4, 3))
             for j, i in enumerate(idx):
                 f_all[i] = f[3 * j:3 * j + 3]
-            neg = f_all[:, 2] < 0
-            if neg.any():
-                f_all[neg] = 0.0
-                sumz = f_all[:, 2].sum()
-                if sumz > 1e-6:
-                    f_all[:, 2] *= self.dyn.m * 9.81 / sumz
-            for i in idx:
-                fx, fy, fz = f_all[i]
-                fz_c = np.clip(fz, 0.0, cfg.f_max)
-                ft = np.hypot(fx, fy)
-                if ft > cfg.mu * fz_c and ft > 1e-9:
-                    f_all[i, 0] = fx * cfg.mu * fz_c / ft
-                    f_all[i, 1] = fy * cfg.mu * fz_c / ft
-                f_all[i, 2] = fz_c
+            fz_need = max(float(f_des[2]), 0.0)
+            f_all = self._project_contact_forces(f_all, idx, fz_need, cfg)
             U[k] = f_all.reshape(12)
             f_sum = f_all[idx].sum(axis=0)
             tau = np.zeros(3)
             for i in idx:
                 tau += np.cross(F[k, i] - com, f_all[i])
-            resid_lin[k] = np.linalg.norm(f_sum - self.dyn.m * (a - g))
+            resid_lin[k] = np.linalg.norm(f_sum - f_des)
             resid_ang[k] = np.linalg.norm(tau - tau_ref)
         return U, resid_lin, resid_ang
+
+    @staticmethod
+    def _project_contact_forces(f_all, idx, fz_need, cfg):
+        """fz≥0、摩擦锥、按动力学所需 Σfz 归一"""
+        for _ in range(4):
+            sumz = float(sum(f_all[i, 2] for i in idx))
+            if fz_need > 1e-6:
+                if sumz < 1e-6:
+                    share = min(fz_need / len(idx), cfg.f_max)
+                    for i in idx:
+                        f_all[i] = np.array([0.0, 0.0, share])
+                elif abs(sumz - fz_need) / fz_need > 0.02:
+                    scale = min(fz_need / sumz, cfg.f_max * len(idx) / max(sumz, 1e-9))
+                    for i in idx:
+                        f_all[i, 2] = float(np.clip(f_all[i, 2] * scale, 0.0, cfg.f_max))
+            else:
+                for i in idx:
+                    f_all[i] = np.zeros(3)
+                return f_all
+            for i in idx:
+                fx, fy, fz = f_all[i]
+                fz_c = float(np.clip(fz, 0.0, cfg.f_max))
+                ft = np.hypot(fx, fy)
+                lim = cfg.mu * fz_c
+                if ft > lim and ft > 1e-9:
+                    fx = fx * lim / ft
+                    fy = fy * lim / ft
+                f_all[i] = np.array([fx, fy, fz_c])
+        return f_all

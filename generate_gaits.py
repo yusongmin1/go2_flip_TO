@@ -1,8 +1,7 @@
-"""生成 pace / bound / walk / hop 步态轨迹, 分目录存放
+"""生成 pace / walk / hop 步态轨迹, 分目录存放
 
 目录:
   trajectories/pace/
-  trajectories/bound/
   trajectories/walk/
   trajectories/hop/
 
@@ -13,13 +12,12 @@ import argparse
 from to_go2.config import TOConfig, apply_gait_preset
 from to_go2.trajgen import TrajGenerator
 
-GAITS = ("pace", "bound", "walk", "hop")
+GAITS = ("pace", "walk", "hop")
 ROOT = "/home/zju/TO/trajectories"
 
 # 各步态推荐速度档
 SPEEDS = {
     "pace":  [0.3, 0.6],
-    "bound": [0.3, 0.6],
     "walk":  [0.2, 0.4],
     "hop":   [0.3, 0.5],
 }

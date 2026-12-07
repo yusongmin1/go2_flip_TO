@@ -120,7 +120,7 @@ class TrajGenerator:
                     1.0 if (self.feet[k, i, 2] - cfg.foot_radius) < 0.012 else 0.0
                     for i in range(4)
                 ])
-            # bound 等保留俯仰; 其它步态压成 yaw-only 更稳
+            # 有俯仰幅值则保留; 其它步态压成 yaw-only 更稳
             if keep_pitch:
                 Rwb = quat_to_rot(self.quat[k])
             else:
@@ -136,11 +136,10 @@ class TrajGenerator:
                 self.q[k, 3 * i:3 * i + 3] = q0[3 * i:3 * i + 3] * (1 - sm) + q_ik * sm
 
     def _settle_to_default(self):
-        """小跑结束后平滑归位到 go2 home 默认站立 (足端+基座+关节)"""
+        """结束后归位站立: 足端世界系钉住不滑, 只收基座/姿态/关节 (避免四腿拖地插值)"""
         cfg = self.cfg
         ts = self.cp.ts
         N = self.cp.N
-        # 归位起点: 最后一帧仍在运动窗内 (淡出后俯仰≈0), 避免 t_trot1 处突变
         k0 = int(np.searchsorted(ts, cfg.t_trot1)) - 1
         k0 = min(max(k0, 0), N)
         t_set0 = float(ts[k0])
@@ -152,64 +151,65 @@ class TrajGenerator:
         R2 = cfg._rot2(yaw_f)
         Rwb_f = rpy_to_rot(np.array([0.0, 0.0, yaw_f]))
 
-        # 目标足端: 以末锚点为中心, 摆成 home 足位
-        anchors = self.feet[k0].copy()
-        # 收步前先把还在空中的脚投影到地面, 避免带着悬空足去滑步
-        anchors[:, 2] = cfg.foot_radius
-        ctr = anchors[:, :2].mean(axis=0)
+        raw = self.feet[k0].copy()
+        # 钉住足端: xy 用末帧, z 落到地面 (摆动足只下落、不横移)
+        feet_fixed = raw.copy()
+        feet_fixed[:, 2] = cfg.foot_radius
+
         pb = {lg: cfg.stand_foot_body(lg) for lg in cfg.leg_order}
+        ctr = feet_fixed[:, :2].mean(axis=0)
         base_xy_tgt = ctr - R2 @ np.mean([pb[lg][:2] for lg in cfg.leg_order], axis=0)
-        base_z_tgt = cfg.z_stand
+        base_tgt = np.array([base_xy_tgt[0], base_xy_tgt[1], cfg.z_stand])
+
         base0 = self.base[k0].copy()
         quat0 = self.quat[k0].copy()
-        # 若末帧有悬空足, 基座高度先回到站立附近, 减少收腿突兀
-        base0[2] = 0.7 * base0[2] + 0.3 * base_z_tgt
-        base_tgt = np.array([base_xy_tgt[0], base_xy_tgt[1], base_z_tgt])
-        feet_tgt = np.zeros((4, 3))
-        for i, lg in enumerate(cfg.leg_order):
-            feet_tgt[i, :2] = base_xy_tgt + R2 @ pb[lg][:2]
-            feet_tgt[i, 2] = cfg.foot_radius
-
+        q0 = self.q[k0].copy()
         quat_tgt = rot_to_quat(Rwb_f)
         if np.dot(quat_tgt, quat0) < 0:
             quat_tgt = -quat_tgt
+        q_tgt = np.tile(cfg.q_stand, 4)
 
-        # 归位两段: 前 25% 只把脚落到地面并稳住; 后 75% 贴地滑到 home
+        # 足端钉在末帧投影点不横移; 身体/关节平滑收到站立; IK 保证钉足
         for k in range(k0, N + 1):
             t = ts[k]
             s = float(np.clip((t - t_set0) / T_set, 0.0, 1.0))
-            sm = s * s * (3.0 - 2.0 * s)
-            # 落地权重: 前段快速落地
-            plant = float(np.clip(s / 0.25, 0.0, 1.0))
+            plant = float(np.clip(s / 0.20, 0.0, 1.0))
             plant = plant * plant * (3.0 - 2.0 * plant)
-            slide = float(np.clip((s - 0.25) / 0.75, 0.0, 1.0))
-            slide = slide * slide * (3.0 - 2.0 * slide)
+            body = float(np.clip((s - 0.15) / 0.85, 0.0, 1.0))
+            body = body * body * (3.0 - 2.0 * body)
 
-            self.base[k] = base0 * (1 - sm) + base_tgt * sm
-            self.quat[k] = self._slerp(quat0, quat_tgt, sm)
+            self.base[k] = base0 * (1.0 - body) + base_tgt * body
+            self.quat[k] = self._slerp(quat0, quat_tgt, body)
             Rwb = quat_to_rot(self.quat[k])
-            raw = self.feet[k0]  # 原始末帧 (可能有摆动足抬起)
-            for i in range(4):
-                # 1) 原位落到地面  2) 再水平滑到 home
-                xy_plant = raw[i, :2]
-                z_plant = raw[i, 2] * (1 - plant) + cfg.foot_radius * plant
-                xy = xy_plant * (1 - slide) + feet_tgt[i, :2] * slide
-                self.feet[k, i] = np.array([xy[0], xy[1], max(cfg.foot_radius, z_plant)])
-                p_b = Rwb.T @ (self.feet[k, i] - self.base[k])
-                self.q[k, 3 * i:3 * i + 3] = leg_ik(p_b, cfg.leg_order[i], cfg)
-            if k < N:
-                self.C[k] = np.ones(4)
 
-        # settle 结束后锁死 home
+            if k < N:
+                self.C[k] = np.zeros(4)
+            for i in range(4):
+                z = raw[i, 2] * (1.0 - plant) + cfg.foot_radius * plant
+                self.feet[k, i] = np.array([
+                    feet_fixed[i, 0], feet_fixed[i, 1], max(cfg.foot_radius, z),
+                ])
+                p_b = Rwb.T @ (self.feet[k, i] - self.base[k])
+                q_ik = leg_ik(p_b, cfg.leg_order[i], cfg)
+                # 关节: 先朝 q_stand 收, 再用钉足 IK 校正 (脚不滑)
+                q_blend = q0[3 * i:3 * i + 3] * (1.0 - body) + q_tgt[3 * i:3 * i + 3] * body
+                w_ik = min(1.0, plant)  # 落地后完全用 IK 钉住
+                self.q[k, 3 * i:3 * i + 3] = q_blend * (1.0 - w_ik) + q_ik * w_ik
+                if k < N:
+                    self.C[k, i] = 1.0 if (self.feet[k, i, 2] - cfg.foot_radius) < 0.01 else 0.0
+
+        # 结束后锁死: 足端保持钉子位置 (不再挪到 feet_stand, 避免末端横滑)
         for k in range(k0, N + 1):
             t = ts[k]
             if t < t_set0 + T_set - 1e-9:
                 continue
             self.base[k] = base_tgt
             self.quat[k] = quat_tgt
-            self.feet[k] = feet_tgt
+            self.feet[k] = feet_fixed
+            Rwb = Rwb_f
             for i, lg in enumerate(cfg.leg_order):
-                self.q[k, 3 * i:3 * i + 3] = cfg.q_stand.copy()
+                p_b = Rwb.T @ (feet_fixed[i] - base_tgt)
+                self.q[k, 3 * i:3 * i + 3] = leg_ik(p_b, lg, cfg)
             if k < N:
                 self.C[k] = np.ones(4)
 

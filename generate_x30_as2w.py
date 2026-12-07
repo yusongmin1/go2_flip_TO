@@ -1,6 +1,6 @@
 """生成 云深处 X30 + 宇树 AS2-W 轨迹
 
-X30: trot + pace/bound/walk/hop → trajectories/x30/
+X30: trot + pace/walk/hop → trajectories/x30/
 AS2-W:
   - drive (轮式前进, 腿锁站立) → trajectories/as2w/
   - trot/pace/... 腿式 → trajectories/as2w/{gait}/
@@ -15,7 +15,6 @@ from to_go2.kinematics import rot_to_quat
 GAIT_SPEEDS = {
     "trot":  [0.3, 0.6, 1.0],
     "pace":  [0.3, 0.6],
-    "bound": [0.3, 0.6],
     "walk":  [0.2, 0.4],
     "hop":   [0.3, 0.5],
 }
@@ -27,20 +26,17 @@ def make_cfg(robot, gait, pattern, v):
     apply_robot_preset(cfg, robot)
     apply_gait_preset(cfg, gait)
     if robot == "x30":
-        cfg.swing_apex = max(cfg.swing_apex, 0.10)
         if gait == "hop":
             cfg.hop_apex = max(cfg.hop_apex, 0.10)
             cfg.swing_apex = 0.13
-        elif gait == "bound":
-            cfg.hop_apex = max(cfg.hop_apex, 0.055)
-            cfg.pitch_amp = max(cfg.pitch_amp, 0.11)
+        else:
+            cfg.swing_apex = max(cfg.swing_apex, 0.10)
     if robot == "as2w":
-        cfg.swing_apex = max(cfg.swing_apex, 0.08)
         if gait == "hop":
             cfg.hop_apex = max(cfg.hop_apex, 0.08)
-        elif gait == "bound":
-            cfg.hop_apex = max(cfg.hop_apex, 0.05)
-            cfg.pitch_amp = max(cfg.pitch_amp, 0.10)
+            cfg.swing_apex = max(cfg.swing_apex, 0.08)
+        else:
+            cfg.swing_apex = max(cfg.swing_apex, 0.08)
     return cfg
 
 

@@ -17,7 +17,7 @@ from scipy.interpolate import CubicSpline
 from to_go2.trajgen import load_txt
 from to_go2.config import TOConfig
 
-GAITS = ("pace", "bound", "walk", "hop")
+GAITS = ("pace", "walk", "hop")
 TRAJ_ROOT = "/home/zju/TO/trajectories"
 VID_ROOT = "/home/zju/TO/results/videos"
 

@@ -1,8 +1,8 @@
-"""生成 Unitree A2 的 trot + pace/bound/walk/hop 轨迹
+"""生成 Unitree A2 的 trot + pace/walk/hop 轨迹
 
 目录:
   trajectories/a2/                 # trot 前进多速度
-  trajectories/a2/{pace,bound,walk,hop}/
+  trajectories/a2/{pace,walk,hop}/
 
 命名: a2_{gait}_{pattern}_v{v}.txt
 """
@@ -16,7 +16,6 @@ ROOT = "/home/zju/TO/trajectories/a2"
 GAIT_SPEEDS = {
     "trot":  [0.3, 0.6, 1.0],
     "pace":  [0.3, 0.6],
-    "bound": [0.3, 0.6],
     "walk":  [0.2, 0.4],
     "hop":   [0.3, 0.5],
 }
@@ -26,14 +25,10 @@ def make_cfg(gait, pattern, v):
     cfg = TOConfig(pattern=pattern, v_cmd=v, gait=gait, robot="a2")
     apply_robot_preset(cfg, "a2")
     apply_gait_preset(cfg, gait)
-    # A2 更大: 抬脚略高; hop/bound 质心起伏也略加大
+    # A2 更大: 抬脚略高; hop 质心起伏也略加大
     if gait == "hop":
         cfg.swing_apex = max(cfg.swing_apex, 0.12)
         cfg.hop_apex = max(cfg.hop_apex, 0.10)
-    elif gait == "bound":
-        cfg.swing_apex = max(cfg.swing_apex, 0.09)
-        cfg.hop_apex = max(cfg.hop_apex, 0.055)
-        cfg.pitch_amp = max(cfg.pitch_amp, 0.11)
     elif gait in ("trot", "pace"):
         cfg.swing_apex = max(cfg.swing_apex, 0.09)
     return cfg

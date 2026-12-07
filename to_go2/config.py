@@ -16,7 +16,7 @@ class TOConfig:
     v_cmd: float = 0.6
     # 机器人: go2 | a2  (几何由 apply_robot_preset 写入)
     robot: str = "go2"
-    # 步态类型: trot | pace | bound | walk | hop
+    # 步态类型: trot | pace | walk | hop
     # (相位/占空比由 apply_gait_preset 设置; 默认 trot)
     gait: str = "trot"
 
@@ -36,9 +36,9 @@ class TOConfig:
     phase_offsets: dict = field(default_factory=lambda: {
         "FL": 0.0, "FR": 0.5, "RL": 0.5, "RR": 0.0,
     })
-    # hop/bound: 质心竖直抬升幅值 (m); 其它步态为 0
+    # hop: 质心竖直抬升幅值 (m); 其它步态为 0
     hop_apex: float = 0.0
-    # bound: 俯仰振荡幅值 (rad); 后支撑抬头 / 前支撑低头
+    # 俯仰振荡幅值 (rad); 当前仅 hop 等特殊步态可能使用
     pitch_amp: float = 0.0
     # 规划关节角 → MuJoCo 关节角符号 (X30 轴反向为 -1)
     joint_sign: np.ndarray = field(default_factory=lambda: np.ones(3))
@@ -512,7 +512,6 @@ def apply_robot_preset(cfg: TOConfig, robot: str) -> TOConfig:
 _GAIT_PHASES = {
     "trot":  {"FL": 0.00, "FR": 0.50, "RL": 0.50, "RR": 0.00},  # 对角
     "pace":  {"FL": 0.00, "FR": 0.50, "RL": 0.00, "RR": 0.50},  # 同侧
-    "bound": {"FL": 0.00, "FR": 0.00, "RL": 0.50, "RR": 0.50},  # 前后对
     "walk":  {"FL": 0.00, "FR": 0.50, "RL": 0.75, "RR": 0.25},  # 四拍
     "hop":   {"FL": 0.00, "FR": 0.00, "RL": 0.00, "RR": 0.00},  # 齐跳
 }
@@ -534,18 +533,6 @@ def apply_gait_preset(cfg: TOConfig, gait: str) -> TOConfig:
     elif g == "pace":
         cfg.T_cycle, cfg.T_swing, cfg.T_stance = 0.44, 0.18, 0.26
         cfg.swing_apex = 0.07
-    elif g == "bound":
-        # 支撑 ≥ 摆动 → 前后对交替, 始终至少 2 足着地 (禁止四腿腾空)
-        cfg.T_cycle, cfg.T_swing, cfg.T_stance = 0.38, 0.18, 0.20
-        cfg.swing_apex = 0.09
-        z0 = float(cfg.z_body)
-        cfg.z_bounds = (z0 - 0.14, z0 + 0.16)
-        cfg.ang_bounds = (-0.40, 0.40)
-        cfg.hop_apex = 0.05   # 质心竖直起伏
-        cfg.pitch_amp = 0.12  # ~7°, 轻微点头/抬头
-        cfg.T_startup = max(cfg.T_startup, 0.70)  # 起步多留一点淡入
-        cfg.T_settle = max(cfg.T_settle, 0.80)
-        cfg.N_cycles = max(cfg.N_cycles, 12)
     elif g == "walk":
         # 高占空比, 始终 ≥2 足着地
         cfg.T_cycle, cfg.T_swing, cfg.T_stance = 0.60, 0.15, 0.45

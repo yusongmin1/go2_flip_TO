@@ -2,13 +2,13 @@
 
 用轨迹优化 + 足端贝塞尔曲线，为多款四足 / 轮足生成参考轨迹，供 MuJoCo 运动学回放与 AMP 模仿学习使用。
 
-支持 **Unitree Go2 / A2 / AS2-W（轮足）** 与 **Deep Robotics X30**；步态含 trot / pace / bound / walk / hop，以及全向移动与转弯。
+支持 **Unitree Go2 / A2 / AS2-W（轮足）** 与 **Deep Robotics X30**；步态含 trot / pace / walk / hop，以及全向移动与转弯。
 
 ## 功能概览
 
 - **规划**：足端世界系锚定（支撑零滑移）+ 质心参考 / 力分配
 - **机器人**：`go2` / `a2` / `x30`（云深处）/ `as2w`（宇树轮足）（`apply_robot_preset`）
-- **步态**：`trot`（对角）/ `pace`（同侧）/ `bound`（前后对）/ `walk`（四拍）/ `hop`（齐跳）
+- **步态**：`trot`（对角）/ `pace`（同侧）/ `walk`（四拍）/ `hop`（齐跳）
 - **动作**：前进 / 后退 / 左右横移 / 斜向 / 圆弧转弯 / 原地转向 / 站立
 - **速度档**：一般 `0.3 / 0.6 / 1.0 m/s`；横移 `0.3 / 0.5 / 0.6 m/s`（绝对巡航速度）
 - **起止**：默认站立关节 `[0, 0.8, -1.5]`，起步平滑过渡，结束归位站立
@@ -24,7 +24,7 @@ TO/
 ├── datasets/               # AMP 格式 mocap (掐头去尾后导出)
 ├── results/dq_plots/       # 关节速度曲线
 ├── generate_all.py         # 生成全部 trot 方向轨迹
-├── generate_gaits.py       # Go2: pace/bound/walk/hop → trajectories/{gait}/
+├── generate_gaits.py       # Go2: pace/walk/hop → trajectories/{gait}/
 ├── record_gait_videos.py   # Go2 离屏录制 → results/videos/{gait}/
 ├── generate_a2.py          # A2: trot + 多步态 → trajectories/a2/
 ├── record_a2_videos.py     # A2 离屏录制 → results/videos/a2/
@@ -39,7 +39,10 @@ TO/
 ## 环境依赖
 
 - Python 3, `numpy`, `scipy`, `mujoco`, `matplotlib`, `imageio`
-- 机器人模型已纳入本仓库 `models/`（及 `third_party/` 网格）；Go2 也可指向本地：`/home/zju/My_unitree_go2_gym/resources/robots/go2/go2/go2.xml`
+- 机器人模型：
+  - **A2**：`models/a2.xml` + `models/a2_assets/`（注意不是 `as2`）
+  - **AS2-W / X30** 网格：`third_party/unitree_ros/robots/as2w_description`、`third_party/deep_robotics_model`
+  - Go2 也可指向本地：`/home/zju/My_unitree_go2_gym/resources/robots/go2/go2/go2.xml`
 
 ## 快速开始
 
@@ -99,7 +102,7 @@ python3 play_mujoco.py --robot as2w
 
 # 只扫某个子目录
 python3 play_mujoco.py --dir trajectories/pace
-python3 play_mujoco.py --dir trajectories/a2/bound --robot a2
+python3 play_mujoco.py --dir trajectories/a2/hop --robot a2
 
 # 指定单条 / 多条
 python3 play_mujoco.py --traj trajectories/hop/go2_hop_forward_v0.3.txt
@@ -214,7 +217,7 @@ cp /home/zju/TO/datasets/*.txt /home/zju/My_unitree_go2_gym/datasets/mocap_motio
 ## TODO 
 
 - [ ] 是否符和物理规律
-- [ ] 终止时刻还在插值
+- [x] 终止时刻还在插值
 - [ ] 速度大了，步态规划有点不合理
 - [ ] 步频稍微快一点
 - [ ] 数据集各个部分占比不合理 

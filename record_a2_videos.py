@@ -14,7 +14,7 @@ from to_go2.config import TOConfig, apply_robot_preset
 
 TRAJ_ROOT = "/home/zju/TO/trajectories/a2"
 VID_ROOT = "/home/zju/TO/results/videos/a2"
-GAITS = ("trot", "pace", "bound", "walk", "hop")
+GAITS = ("trot", "pace", "walk", "hop")
 
 
 def render_traj(traj_path, out_mp4, model_path, width=640, height=480, fps=50):
