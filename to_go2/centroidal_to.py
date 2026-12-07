@@ -74,6 +74,9 @@ class CentroidalPlanner:
         y_sway = np.zeros(self.N)
         mg = self.dyn.m * 9.81
         lim_xy, step_xy = 0.06, 0.05
+        # 直线前进/后退可压低侧向摆, 减轻左右晃 (纵向 x_sway 仍保留)
+        g_lat = float(np.clip(getattr(cfg, "lat_sway_gain", 1.0), 0.0, 1.0))
+        lim_y = lim_xy * g_lat
         for _ in range(n_sway_iter):
             Xr = self._assemble(x_ref + x_sway, y_ref + y_sway, yaw_arr)
             U, _, _ = self.allocate_forces(Xr, C, F)
@@ -85,9 +88,9 @@ class CentroidalPlanner:
                     if C[k, i] > 0:
                         tau += np.cross(F[k, i] - com, U[k, 3 * i:3 * i + 3])
                 tau_res[k] = tau
-            dy = np.clip(tau_res[:, 0] / mg, -step_xy, step_xy)
+            dy = np.clip(tau_res[:, 0] / mg, -step_xy, step_xy) * g_lat
             dx = np.clip(-tau_res[:, 1] / mg, -step_xy, step_xy)
-            y_sway = np.clip(y_sway + self._smooth(dy, fc=0.05), -lim_xy, lim_xy)
+            y_sway = np.clip(y_sway + self._smooth(dy, fc=0.05), -lim_y, lim_y)
             x_sway = np.clip(x_sway + self._smooth(dx, fc=0.05), -lim_xy, lim_xy)
 
         Xr = self._assemble(x_ref + x_sway, y_ref + y_sway, yaw_arr, C)

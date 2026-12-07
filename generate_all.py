@@ -79,6 +79,9 @@ def main():
                 # 高角速度步幅由 stroke_eff 上限约束, 步频与普通 trot 一致
             if v >= 1.0:
                 cfg.swing_apex = 0.08
+            # 直线前进/后退: 压低质心左右摆, 高速尤其明显
+            if pattern in ("forward", "backward"):
+                cfg.lat_sway_gain = 0.15 if v >= 1.0 else 0.35
             tg = TrajGenerator(cfg)
             tg.generate(n_sway_iter=6)
             path = os.path.join(out_dir, name)

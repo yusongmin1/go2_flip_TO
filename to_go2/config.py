@@ -87,6 +87,8 @@ class TOConfig:
     q_stand: np.ndarray = field(default_factory=lambda: np.array([0.0, 0.8, -1.5]))
     T_settle: float = 0.70        # 结束后归位到默认站立的时长 (≤ t_stand1)
     T_startup: float = 0.50       # 站立→小跑平滑过渡时长 (消除第一步突变)
+    # 质心侧向摆动增益 (对角支撑力矩残差 → y_sway); 直线前进/后退可调小减左右晃
+    lat_sway_gain: float = 1.0
 
     # ================= 转圈 / 侧移 / 斜向 =================
     turn_radius: float = 0.45   # 转圈半径 (com 到圆心)

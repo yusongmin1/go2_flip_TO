@@ -227,7 +227,7 @@ cp /home/zju/TO/datasets/*.txt /home/zju/My_unitree_go2_gym/datasets/mocap_motio
 - [x] 速度大了，步态规划有点不合理
 - [x] 步频稍微快一点
 - [ ] 数据集各个部分占比不合理 
-- [ ] 横向移动有点晃动
+- [x] 横向移动有点晃动
 
 ## License
 
