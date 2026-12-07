@@ -28,9 +28,18 @@ PATTERNS = [
 
 SPEEDS_DEFAULT = [0.3, 0.6, 1.0]
 SPEEDS_LATERAL = [0.3, 0.5, 0.6]  # 仅横移
+# 斜向 / 转弯: 只保留一档 0.6
+SPEEDS_SINGLE = [0.6]
+PATTERNS_V06_ONLY = {
+    "forward_left", "forward_right",
+    "backward_left", "backward_right",
+    "turn_left", "turn_right",
+}
 
 
 def speeds_for(pattern):
+    if pattern in PATTERNS_V06_ONLY:
+        return SPEEDS_SINGLE
     if pattern in ("left", "right"):
         return SPEEDS_LATERAL
     return SPEEDS_DEFAULT
@@ -50,6 +59,13 @@ def main():
             os.remove(p)
             print(f"removed {os.path.basename(p)}")
 
+    # 斜向/转弯只留 v0.6: 清掉其它速度档
+    for pattern in PATTERNS_V06_ONLY:
+        for p in glob.glob(os.path.join(out_dir, f"go2_trot_{pattern}_v*.txt")):
+            if "_v0.6.txt" not in os.path.basename(p):
+                os.remove(p)
+                print(f"removed {os.path.basename(p)}")
+
     for pattern in PATTERNS:
         for v in speeds_for(pattern):
             name = fname(pattern, v)
@@ -60,6 +76,7 @@ def main():
                 cfg.turn_radius = 0.50
             elif pattern.startswith("spin"):
                 cfg.N_cycles = 14
+                # 高角速度步幅由 stroke_eff 上限约束, 步频与普通 trot 一致
             if v >= 1.0:
                 cfg.swing_apex = 0.08
             tg = TrajGenerator(cfg)

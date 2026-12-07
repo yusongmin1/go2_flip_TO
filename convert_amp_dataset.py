@@ -1,6 +1,8 @@
 """将 TO 轨迹转换为 My_unitree_go2_gym AMP mocap JSON 格式
 
-- 掐掉头尾各 1s (过短轨迹不裁剪)
+- 掐掉头尾各 1s: 去掉站立垫段与 T_startup / T_settle 首末插值
+  (这些插值只为 TO/MuJoCo 回放平滑, AMP 训练不使用)
+- 过短轨迹 (如 stand 2s) 不裁剪
 - 50Hz (FrameDuration=0.02), 与原始 TO 轨迹一致, AMPLoader 可按 FrameDuration 正常读取
 - 输出目录: datasets/
 

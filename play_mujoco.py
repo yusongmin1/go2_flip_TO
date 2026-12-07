@@ -72,8 +72,17 @@ def discover_trajs(traj_dir, extra=None, robot=None):
         "turn_left", "turn_right", "spin_left", "spin_right",
     ]
     preferred = ["go2_stand_2s.txt"]
+    v06_only = {
+        "forward_left", "forward_right", "backward_left", "backward_right",
+        "turn_left", "turn_right",
+    }
     for pat in patterns:
-        speeds = [0.3, 0.5, 0.6] if pat in ("left", "right") else [0.3, 0.6, 1.0]
+        if pat in ("left", "right"):
+            speeds = [0.3, 0.5, 0.6]
+        elif pat in v06_only:
+            speeds = [0.6]
+        else:
+            speeds = [0.3, 0.6, 1.0]
         preferred += [f"go2_trot_{pat}_v{s:.1f}.txt" for s in speeds]
     for name in preferred:
         add(os.path.join(traj_dir, name))

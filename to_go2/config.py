@@ -23,9 +23,9 @@ class TOConfig:
     # ================= 时间参数 =================
     dt: float = 0.02            # TO 节点间隔 (s), 50 Hz
     sim_dt: float = 0.002       # MuJoCo 仿真步长 (s), 500 Hz
-    T_cycle: float = 0.42       # 一个步态周期
-    T_swing: float = 0.18       # 摆动相时长
-    T_stance: float = 0.24      # 支撑相时长
+    T_cycle: float = 0.50       # 一个步态周期
+    T_swing: float = 0.22       # 摆动相时长
+    T_stance: float = 0.28      # 支撑相时长
     N_cycles: int = 11          # 小跑周期数
     t_stand0: float = 0.6       # 初始站立时间
     t_stand1: float = 0.8       # 末端站立时间
@@ -135,8 +135,14 @@ class TOConfig:
 
     @property
     def stroke_eff(self):
-        """有效步进半幅: 由 v=2e/T_stance 反推, 保证支撑足世界系静止"""
-        return 0.5 * self.v_cruise * self.T_stance
+        """有效步进半幅: 由 v=2e/T_stance 反推, 保证支撑足世界系静止
+
+        原地转: 切向步幅过大时髋外摆/小腿速度会很难看, 上限约 9cm.
+        """
+        e = 0.5 * self.v_cruise * self.T_stance
+        if self.is_spin:
+            e = min(e, 0.09)
+        return e
 
     @property
     def t_trot0(self):
@@ -528,7 +534,7 @@ def apply_gait_preset(cfg: TOConfig, gait: str) -> TOConfig:
     cfg.pitch_amp = 0.0
 
     if g == "trot":
-        cfg.T_cycle, cfg.T_swing, cfg.T_stance = 0.42, 0.18, 0.24
+        cfg.T_cycle, cfg.T_swing, cfg.T_stance = 0.50, 0.22, 0.28
         cfg.swing_apex = 0.07
     elif g == "pace":
         cfg.T_cycle, cfg.T_swing, cfg.T_stance = 0.44, 0.18, 0.26

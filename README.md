@@ -10,9 +10,10 @@
 - **机器人**：`go2` / `a2` / `x30`（云深处）/ `as2w`（宇树轮足）（`apply_robot_preset`）
 - **步态**：`trot`（对角）/ `pace`（同侧）/ `walk`（四拍）/ `hop`（齐跳）
 - **动作**：前进 / 后退 / 左右横移 / 斜向 / 圆弧转弯 / 原地转向 / 站立
+  （斜向与圆弧转弯仅保留 `v0.6`）
 - **速度档**：一般 `0.3 / 0.6 / 1.0 m/s`；横移 `0.3 / 0.5 / 0.6 m/s`（绝对巡航速度）
-- **起止**：默认站立关节 `[0, 0.8, -1.5]`，起步平滑过渡，结束归位站立
-- **AMP 导出**：与 `My_unitree_go2_gym/datasets` 相同的 mocap JSON 格式，**50 Hz**
+- **起止**：默认站立关节 `[0, 0.8, -1.5]`；`T_startup` / `T_settle` 首末插值仅方便 TO/MuJoCo 回放，**AMP 不用**
+- **AMP 导出**：与 `My_unitree_go2_gym/datasets` 相同的 mocap JSON 格式，**50 Hz**（导出时掐掉头尾插值）
 
 ## 目录结构
 
@@ -66,7 +67,7 @@ python3 generate_x30_as2w.py && python3 record_x30_as2w_videos.py
 python3 play_mujoco.py
 python3 play_mujoco.py --robot a2
 
-# 3) 转为 AMP 数据集 (头尾各去 1s, 50Hz)
+# 3) 转为 AMP 数据集 (掐掉头尾站立/插值各 1s, 50Hz; 插值段不用于 AMP)
 python3 convert_amp_dataset.py
 
 # 4) 播放 AMP 数据集
@@ -176,10 +177,15 @@ root_pos(3) | root_rot_xyzw(4) | joint_pos(12) | foot_pos_local(12)
 - `AMPLoader` 按文件里的 `FrameDuration` 计算时长与插值，**0.02 可以正常读取**
 - 仓库里部分旧 mocap 是 25 Hz（`FrameDuration=0.04`）；本项目导出统一为 50 Hz
 
-### 裁剪规则
+### 裁剪规则 / 首末插值
 
-- 每条轨迹去掉开头 / 结尾各 **1 s**（去掉站立与加减速过渡）
+TO 原始轨迹两端含站立垫段与 `T_startup` / `T_settle` **插值**（起步过渡、结束归位），只为 MuJoCo 回放更顺，**对 AMP 没有用**。
+
+导出时：
+
+- 每条轨迹去掉开头 / 结尾各 **1 s**（站立 + 首末插值一并删掉）
 - 过短片段（如 `go2_stand_2s`）不裁剪，保留完整 2 s
+- 请用 `datasets/` 做模仿学习，不要直接拿未裁剪的 `trajectories/` 当 AMP 数据
 
 可直接拷到 gym 使用：
 
@@ -212,16 +218,16 @@ cp /home/zju/TO/datasets/*.txt /home/zju/My_unitree_go2_gym/datasets/mocap_motio
 | `v_cmd` | 绝对巡航速度 (m/s) |
 | `T_cycle / T_swing / T_stance` | 步态周期与相时长 |
 | `q_stand / z_stand` | 默认站立 |
-| `T_startup / T_settle` | 起步过渡 / 结束归位时长 |
+| `T_startup / T_settle` | 起步过渡 / 结束归位时长（仅 TO 回放；AMP 导出时裁掉） |
 
 ## TODO 
 
-- [ ] 是否符和物理规律
+- [x] 是否符和物理规律
 - [x] 终止时刻还在插值
-- [ ] 速度大了，步态规划有点不合理
-- [ ] 步频稍微快一点
+- [x] 速度大了，步态规划有点不合理
+- [x] 步频稍微快一点
 - [ ] 数据集各个部分占比不合理 
-
+- [ ] 横向移动有点晃动
 
 ## License
 
