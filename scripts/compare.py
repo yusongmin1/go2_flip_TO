@@ -1,18 +1,26 @@
 """Compare rear support in the original clip and both 50 Hz simulations."""
-from events import phases
-from paths import DATA, TRAJECTORY, VIDEOS
+from events import phases, motion_phases, START_MS
+from paths import DATA, result, MOTIONS
+import argparse
 import os
 os.environ.setdefault('MUJOCO_GL','egl')
 os.environ.setdefault('LP_NUM_THREADS','3')
-from render import mj,model,data,cam,font,white,mint,np,cv2,Image,ImageDraw,subprocess,sys
+from render import mj,model,data,cam,font,white,mint,np,cv2,Image,ImageDraw,subprocess
 def load_trace(path):
     with np.load(path) as trace:
         return {k: trace[k] for k in ('qpos','foot_normal_N','rear_shank_clearance')}
 
+parser=argparse.ArgumentParser(description=__doc__)
+parser.add_argument('motion',choices=MOTIONS)
+parser.add_argument('source',nargs='?',default=os.path.expanduser('~/Downloads/2042277467.mp4'))
+args=parser.parse_args()
+front=args.motion=='front'
 old=load_trace(DATA / 'previous.npz')
-new=load_trace(TRAJECTORY)
-contacts=[phases(arr['foot_normal_N'])[[0,1],[0,2]] for arr in (old,new)]
-src=cv2.VideoCapture(sys.argv[1] if len(sys.argv)>1 else os.path.expanduser('~/Downloads/2042277467.mp4'))
+new=load_trace(result(args.motion,'_1khz.npz'))
+event_index=2 if front else 0
+prev=phases(old['foot_normal_N'])[int(front),event_index]
+now=motion_phases(new['foot_normal_N'],START_MS[args.motion])[event_index]
+src=cv2.VideoCapture(args.source)
 frames=[]
 for j in range(176):
     ok,frame=src.read()
@@ -35,11 +43,10 @@ def make(front,offset):
         dr.text((x,y),s,font=font(n),fill=col,anchor=anchor)
     raw=146 if front else 65
     # Compare the drive on the hind feet and the catch on the hind feet.
-    prev,now=[times[int(front)] for times in contacts]
     ref=frames[raw+round(.03*offset)]
     first=view(prev+offset,old,-.10 if front else -.15)
     second=view(now+offset,new,-.10 if front else -.15)
-    title='02    前空翻    /    后足着地' if front else '01    后空翻    /    后足蹬地'
+    title='前空翻    /    后足着地' if front else '后空翻    /    后足蹬地'
     label(38,58,title,43)
     event='后足触地' if front else '前足离地'
     label(1880,58,'0.25×     ·     相对%s    %+.3f s'%(event,offset/1000),32,mint,'rm')
@@ -56,21 +63,14 @@ def make(front,offset):
         label(left,947,sub,29,(183,206,223))
         dr.line((left,105,left+599,105),fill=c,width=4)
     return np.asarray(img)
-test=False
-part=int(os.getenv('CHUNK','-1'))
-VIDEOS.mkdir(parents=True, exist_ok=True)
-out = VIDEOS / 'go2_compare.mp4' if part < 0 else os.path.join(os.environ['CHUNK_DIR'], f'chunk{part}.mp4')
+ticks=np.arange(-36,192) if front else np.arange(-107,121)
+out=result(args.motion,'_compare.mp4')
 with mj.Renderer(model,height=714,width=600) as renderer:
-    if not test:
-        ff=subprocess.Popen(['ffmpeg','-v','error','-y','-f','rawvideo','-pix_fmt','rgb24','-s','1920x1000','-r','60','-i','-','-an','-c:v','libx264','-pix_fmt','yuv420p','-threads','4','-crf','17','-preset','fast','-movflags','+faststart',out],stdin=subprocess.PIPE)
-    for front in ([False,True] if part<0 else [bool(part//2)]):
-        ticks=np.arange(-36,192) if front else np.arange(-107,121)
-        if part>=0:
-            ticks=ticks[114*(part%2):114*(part%2+1)]
-        for offset in ([-50,0,100,166,500] if test else np.rint(ticks*1000/240).astype(int)):
-            a=make(front,offset)
-            if test:cv2.imwrite('/tmp/c%d_%d.jpg'%(front,offset),cv2.resize(a,(1152,600))[:,:,::-1])
-            else:ff.stdin.write(a.tobytes())
-    if not test:
-        ff.stdin.close()
-        assert ff.wait()==0
+    with subprocess.Popen(['ffmpeg','-v','error','-y','-f','rawvideo','-pix_fmt','rgb24',
+            '-s','1920x1000','-r','60','-i','-','-an','-c:v','libx264','-pix_fmt','yuv420p',
+            '-threads','4','-crf','17','-preset','fast','-movflags','+faststart',str(out)],
+            stdin=subprocess.PIPE) as ff:
+        for offset in np.rint(ticks*1000/240).astype(int):
+            ff.stdin.write(make(front,offset).tobytes())
+    if ff.returncode:
+        raise RuntimeError(f'Encoding failed for {out}')

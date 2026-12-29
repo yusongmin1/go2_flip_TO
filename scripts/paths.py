@@ -5,7 +5,13 @@ ROOT = Path(__file__).resolve().parents[1]
 SCENE = ROOT / "model" / "scene.xml"
 DATA = ROOT / "data"
 RESULTS = ROOT / "results"
-TRAJECTORIES = RESULTS / "trajectories"
-TRAJECTORY = TRAJECTORIES / "go2_flips.npz"
 PLOTS = RESULTS / "plots"
-VIDEOS = RESULTS / "videos"
+MOTIONS = ("back", "front")
+
+
+def result(name, suffix):
+    """Use distinct file names even when copying outputs out of their folders."""
+    if name not in MOTIONS:
+        raise ValueError(name)
+    stem = name + "flip"
+    return RESULTS / stem / (stem + suffix)

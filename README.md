@@ -1,20 +1,22 @@
 # Go2 空翻 · 50 Hz 规划与 Go2HV 电机约束
 
-[完整视频](results/videos/go2_flips.mp4) · [原片与两版后腿支撑对比](results/videos/go2_compare.mp4) · [原速回放](results/videos/go2_realtime.mp4) · [后翻慢放](results/videos/back_slow.mp4) · [前翻慢放](results/videos/front_slow.mp4)
+| 动作 | 原速与 0.25× 慢放 | 50 Hz 目标轨迹 | 1 kHz 仿真结果 | 原片对比 |
+| --- | --- | --- | --- | --- |
+| 前空翻 | [视频](results/frontflip/frontflip.mp4) | [126 帧](results/frontflip/frontflip_50hz.npz) | [NPZ](results/frontflip/frontflip_1khz.npz) · [CSV](results/frontflip/frontflip.csv) | [前翻落地](results/frontflip/frontflip_compare.mp4) |
+| 后空翻 | [视频](results/backflip/backflip.mp4) | [116 帧](results/backflip/backflip_50hz.npz) | [NPZ](results/backflip/backflip_1khz.npz) · [CSV](results/backflip/backflip.csv) | [后翻蹬地](results/backflip/backflip_compare.mp4) |
 
-当前结果使用 50 Hz 规划和目标更新。调整前的 50 Hz 版本保存在 Git 提交 `9c56961`，标签为 `backup-50hz-go2hv`。两版沿用相同的 Go2 模型和 Go2HV 电机曲线。
+两份轨迹可独立回放。原连续仿真在四足站稳时分段，后空翻长 2.30 秒，前空翻长 2.50 秒。每段从 0 秒计时，保留原世界坐标、起始速度及关节状态。前翻俯仰角加了 2π，以接近水平的姿态为起点。两段共享分界点，重新拼接时只取一次。视频先播放原速动作，再慢放关键阶段。
+
+在项目根目录运行 `python scripts/replay.py front` 或 `python scripts/replay.py back`。可加 `--speed 0.25` 慢放。运行 `python scripts/replay.py --verify` 会分别验证两段力矩回放。
+
+调整前的 50 Hz 版本保存在 Git 标签 `backup-50hz-go2hv`，拆分前的版本保存在 `backup-50hz-rear-clearance`。两版使用相同的 Go2 模型和 Go2HV 电机曲线。
 
 | 目录 | 内容 |
 | --- | --- |
-| [results/videos](results/videos/) | 原速、慢放和对比视频 |
-| [results/trajectories](results/trajectories/) | [50 Hz 控制目标和状态](results/trajectories/go2_50hz.npz)，1 kHz 仿真轨迹可选 [NPZ](results/trajectories/go2_flips.npz) 或 [CSV](results/trajectories/go2_flips.csv) |
 | [results/plots](results/plots/) | [后腿离地高度](results/plots/rear_clearance.png)、[力矩与转速](results/plots/torque_speed.png)、[落地对比图](results/plots/landing.png) 和 [动力学曲线](results/plots/go2_traces.png) |
 | [scripts](scripts/) | 规划、仿真、回放、绘图和录制脚本，路径由 [paths.py](scripts/paths.py) 统一管理 |
 | [model](model/) | MuJoCo 场景、Go2 模型与网格 |
 | [data](data/) | 求解初值、优化结果和对比用的修改前采样数据 |
-| [archive](archive/) | [第一版工程和说明](archive/v1/README.md)、[第一版原始包](archive/Go2_MuJoCo.zip) 和 [修订版原始包](archive/Go2_landing_v2.zip) |
-
-在项目根目录运行 `python scripts/replay.py --speed 0.25` 可打开 MuJoCo 慢放窗口。无桌面环境时可运行 `python scripts/replay.py --verify` 验证力矩回放。
 
 ## 规划、跟踪与限幅
 
@@ -47,8 +49,8 @@
 
 | 测量项目 | 后空翻 | 前空翻 |
 | --- | ---: | ---: |
-| 首次触地及足对 | 1.297 s 前足 | 3.507 s 后足 |
-| 第二对足开始接地 | 1.395 s | 3.578 s |
+| 首次触地及足对 | 1.297 s 前足 | 1.207 s 后足 |
+| 第二对足开始接地 | 1.395 s | 1.278 s |
 | 连续腾空 | 359 ms | 347 ms |
 | 峰值关节速度 | 22.85 rad/s | 26.03 rad/s |
 | 限幅后峰值力矩 | 23.4 N·m | 23.4 N·m |
@@ -57,23 +59,23 @@
 | 触地后 150 ms 前后足间距 | 55.2 cm | 56.4 cm |
 | 腾空中前后腿纵向最小间隔 | 9.58 cm | 9.44 cm |
 
-[verify_motor.py](scripts/verify_motor.py) 直接导入外部工程的部署函数，检查两段规划节点，并用保存的 50 Hz 指令和 1 kHz 实际状态重建每一拍的限幅前力矩。4,801 个时刻共 57,612 个关节值，限幅后最大差值约为 3.55 × 10⁻¹⁵ N·m。计数按全程 2.3 秒处分段。力矩回放的位置、速度最大绝对误差均为零。
+[verify_motor.py](scripts/verify_motor.py) 直接导入外部工程的部署函数，检查两段规划节点，并用保存的 50 Hz 指令和 1 kHz 实际状态重建每一拍的限幅前力矩。去重后 4,801 个时刻共 57,612 个关节值，限幅后最大差值约为 3.55 × 10⁻¹⁵ N·m。力矩回放的位置、速度最大绝对误差均为零。
 
-前翻起跳最低雷达间隙 10.97 cm。3.580 秒第四只脚首次触地，缓冲中个别足端短暂卸载，3.827 秒起四足持续承重。没有主动收步。最后 0.7 秒机身前后位置极差约 0.145 mm，各足中心沿各轴的位置极差均小于 0.1 mm。
+前翻起跳最低雷达间隙 10.97 cm。1.280 秒第四只脚首次触地，缓冲中个别足端短暂卸载，1.527 秒起四足持续承重。没有主动收步。最后 0.7 秒机身前后位置极差约 0.145 mm，各足中心沿各轴的位置极差均小于 0.1 mm。
 
 [clearance.py](scripts/clearance.py) 按雷达外壳网格 `base_0` 和 `base_1` 的最低点测量，落地统计窗口为首次接地后 260 ms。腿间隔取前腿最后缘与后腿最前缘在机身纵轴上的投影距离。正值给出前后腿网格距离的下界。MuJoCo 全程只检出足端与地面接触。另用 Coal 检查了 4,801 个时刻的 354 对三角网格，包括不同腿之间以及机身与小腿、脚之间，未检出相交。
 
-对比视频取原片帧号 65 和 146（从 0 开始）作为后翻前足离地和前翻后足触地的估计时刻。两段仿真分别按足对法向合力超过 2 N 的支撑边界对齐。下方落地图另按两次首次触地对齐。
+对比视频取原片帧号 65 和 146（从 0 开始）作为后翻前足离地和前翻后足触地的估计时刻。新旧仿真分别按足对法向合力超过 2 N 的支撑边界对齐。下方落地图另按两次首次触地对齐。
 
 ![落地对比](results/plots/landing.png)
 
 ## 文件与复现
 
-- `go2_50hz.npz` 含 241 个时间点。布置顺序为 FL、FR、RL、RR，各腿依次为 hip、thigh、calf。包含状态、位置与速度目标、kp、kd、feedforward 和 applied_torque。**feedforward 是限幅前的控制器分量，可能超过电机上限**。applied_torque 是该时刻限幅后实际施加的力矩采样，区间内的变化见完整记录。
-- `go2_flips.npz` 为 1 kHz 仿真记录，含 time、qpos、qvel、ctrl、foot_center、foot_normal_N、com、pitch、lidar_clearance、leg_gap、rear_knee_height、rear_shank_clearance、rear_thigh_clearance 和名称数组。四元数顺序 wxyz。长度、时间、角度分别用米、秒、弧度。ctrl 为限幅后指令，电机顺序 FR、FL、RR、RL。CSV 提供基座、俯仰角、质心、关节、接触力和间隙。
+- `*_50hz.npz` 保存每隔 20 ms 的控制目标与状态。布置顺序为 FL、FR、RL、RR，各腿依次为 hip、thigh、calf。包含状态、位置与速度目标、kp、kd、feedforward 和 applied_torque。**feedforward 是限幅前的控制器分量，可能超过电机上限**。applied_torque 是该时刻限幅后实际施加的力矩采样，区间内的变化见完整记录。
+- `*_1khz.npz` 为 1 kHz 仿真记录，含 time、qpos、qvel、ctrl、foot_center、foot_normal_N、com、pitch、lidar_clearance、leg_gap、rear_knee_height、rear_shank_clearance、rear_thigh_clearance、独立回放所需的 initial_qacc_warmstart 和名称数组。四元数顺序 wxyz。长度、时间、角度分别用米、秒、弧度。ctrl 为限幅后指令，电机顺序 FR、FL、RR、RL。CSV 提供基座、俯仰角、质心、关节、接触力和间隙。
 - `data/*_seed.npz` 为求解初值，`*_opt.npz` 为 50 Hz 规划节点，`previous.npz` 为对比用的上一版轨迹。
 
-在项目根目录运行，使用 requirements.txt 所列环境、FFmpeg、EGL 和 Noto Sans CJK 字体。已有优化结果时可跳过前两行。原项目交叉验证另需 PyTorch 和 PyYAML。最后一行使用原始录屏。
+在项目根目录运行，使用 requirements.txt 所列环境、FFmpeg、EGL 和 Noto Sans CJK 字体。已有优化结果时可跳过前两行。原项目交叉验证另需 PyTorch 和 PyYAML。最后一行使用原始录屏。只录制一个动作时，可运行 `bash scripts/record.sh front` 或 `bash scripts/record.sh back`。
 
 ```bash
 python scripts/plan.py back

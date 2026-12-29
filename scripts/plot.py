@@ -1,5 +1,5 @@
 """Plot the measured simulation results in two independent time windows."""
-from paths import PLOTS, DATA, TRAJECTORY
+from paths import PLOTS, DATA, result
 from events import phases
 import matplotlib
 matplotlib.use('Agg')
@@ -10,7 +10,15 @@ font='/usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc'
 fontManager.addfont(font)
 plt.rcParams.update({'font.family':FontProperties(fname=font).get_name(),'axes.unicode_minus':False,'font.size':12})
 PLOTS.mkdir(parents=True, exist_ok=True)
-d=np.load(TRAJECTORY)
+# Reconstruct just the plotted series in memory, counting the shared
+# stationary sample once. Pitch differences are taken within each motion.
+with np.load(result('back','_1khz.npz')) as back, np.load(result('front','_1khz.npz')) as front:
+    fields=('qpos','qvel','ctrl','pitch','foot_normal_N','foot_center','lidar_clearance',
+            'rear_knee_height','rear_shank_clearance')
+    d={key:np.concatenate((back[key][:-1],front[key])) for key in fields}
+    for key in ('actuator_names','joint_names'):
+        np.testing.assert_array_equal(back[key],front[key])
+        d[key]=back[key]
 events=phases(d['foot_normal_N'])
 ink='#183043'; aqua='#008476'; amber='#bd580e'; blue='#3264a5'
 fig,axs=plt.subplots(3,2,figsize=(14,8.6),sharex=True)

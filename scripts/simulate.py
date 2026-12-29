@@ -1,4 +1,4 @@
-from paths import SCENE, DATA, TRAJECTORY, TRAJECTORIES
+from paths import SCENE, DATA, result
 import os
 os.environ['OPENBLAS_NUM_THREADS']='1'
 import mujoco as mj
@@ -6,7 +6,7 @@ import numpy as np
 import motor
 from scipy.interpolate import CubicSpline
 from clearance import MeshClearance
-from events import phases
+from events import phases, SPLIT_MS
 m=mj.MjModel.from_xml_path(str(SCENE))
 dt=m.opt.timestep
 order=m.jnt_qposadr[m.actuator_trnid[:,0]]-7
@@ -136,7 +136,10 @@ def save_simulation():
     gaps=[]; rear=[]
     sphere, = np.flatnonzero((m.geom_bodyid==mesh.base) &
                              (m.geom_type==mj.mjtGeom.mjGEOM_SPHERE))
+    warmstart = {}
     for i,row in enumerate(r):
+        if i in (0, SPLIT_MS):
+            warmstart[i] = d.qacc_warmstart.copy()
         np.testing.assert_allclose(d.qpos,row[:19],atol=1e-10,rtol=0)
         d.ctrl[:]=row[37:]
         mj.mj_step(m,d)
@@ -199,22 +202,38 @@ def save_simulation():
         print('x travel, peak base, peak COM, angle, rate, min base, peak time')
         print(r[i+1500,0]-r[i,0],r[s,2].max(),com[s,2].max(),np.rad2deg(p[i+1500]-p[i]),abs(r[s,23]).max(),r[s,2].min(),i+np.argmax(r[s,2]))
     print('last base',r[-1,:7],r[-1,19:25])
-    TRAJECTORIES.mkdir(parents=True, exist_ok=True)
-    np.savez_compressed(TRAJECTORY,time=t,qpos=r[:,:19],qvel=r[:,19:37],ctrl=r[:,37:],
-        rear_knee_height=rear[:,0],rear_shank_clearance=rear[:,1],rear_thigh_clearance=rear[:,2],
-        lidar_clearance=lidar,leg_gap=leg_gap,foot_center=xyz,foot_normal_N=force,com=com,pitch=p,
-        joint_names=[m.joint(i).name for i in range(1,m.njnt)],
-        actuator_names=[m.actuator(i).name for i in range(m.nu)],foot_names=legs)
-    # Held outer-loop commands in joint order, plus corresponding 50 Hz states.
-    np.savez_compressed(TRAJECTORIES/'go2_50hz.npz',time=t[::stride],
-        qpos=r[::stride,:19],qvel=r[::stride,19:37],
-        applied_torque=r[::stride,37:][:,np.argsort(order)],
-        position_target=commands[:,:12],velocity_target=commands[:,12:24],
-        feedforward=commands[:,24:36],kp=commands[:,36],kd=commands[:,37],
-        joint_names=[m.joint(i).name for i in range(1,m.njnt)])
+    # Both clips include the shared stationary boundary. Use local time and
+    # unwrap pitch around each clip's initial stance, preserving raw states.
+    assert SPLIT_MS % stride == 0 and np.all(force[SPLIT_MS] > 0)
+    joints=[m.joint(i).name for i in range(1,m.njnt)]
     names=['time_s','x','y','z','qw','qx','qy','qz','pitch_rad','com_x','com_y','com_z']
-    names += [m.joint(i).name for i in range(1,m.njnt)]+[leg+'_Fz_N' for leg in legs]
+    names += joints + [leg+'_Fz_N' for leg in legs]
     names += ['lidar_clearance_m','leg_gap_m','rear_knee_height_m','rear_shank_clearance_m','rear_thigh_clearance_m']
-    np.savetxt(TRAJECTORIES / 'go2_flips.csv',np.c_[t,r[:,:7],p,com,r[:,7:19],force,lidar,leg_gap,rear],delimiter=',',header=','.join(names),comments='',fmt='%.9f')
+    for name,first,last in [('back',0,SPLIT_MS),('front',SPLIT_MS,samples-1)]:
+        section=slice(first,last+1)
+        states=r[section]
+        local_time=t[:len(states)]
+        angle=p[section]-round(p[first]/(2*np.pi))*2*np.pi
+        output=result(name,'_1khz.npz')
+        output.parent.mkdir(parents=True,exist_ok=True)
+        np.savez_compressed(output,time=local_time,qpos=states[:,:19],qvel=states[:,19:37],
+            ctrl=states[:,37:],initial_qacc_warmstart=warmstart[first],
+            rear_knee_height=rear[section,0],rear_shank_clearance=rear[section,1],
+            rear_thigh_clearance=rear[section,2],lidar_clearance=lidar[section],
+            leg_gap=leg_gap[section],foot_center=xyz[section],foot_normal_N=force[section],
+            com=com[section],pitch=angle,joint_names=joints,
+            actuator_names=[m.actuator(i).name for i in range(m.nu)],foot_names=legs)
+        cmd=commands[first//stride:last//stride+1]
+        np.savez_compressed(result(name,'_50hz.npz'),time=local_time[::stride],
+            qpos=states[::stride,:19],qvel=states[::stride,19:37],
+            applied_torque=states[::stride,37:][:,np.argsort(order)],
+            position_target=cmd[:,:12],velocity_target=cmd[:,12:24],
+            feedforward=cmd[:,24:36],kp=cmd[:,36],kd=cmd[:,37],joint_names=joints)
+        table=np.c_[local_time,states[:,:7],angle,com[section],states[:,7:19],
+                    force[section],lidar[section],leg_gap[section],rear[section]]
+        np.savetxt(result(name,'.csv'),table,delimiter=',',header=','.join(names),
+                   comments='',fmt='%.9f')
+
+
 if __name__=='__main__':
     save_simulation()

@@ -1,3 +1,11 @@
 .cache/
 __pycache__/
 *.pyc
+
+# Local distribution archives
+*.[zZ][iI][pP]
+*.7z
+*.rar
+*.tar
+*.tar.*
+*.tgz

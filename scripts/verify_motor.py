@@ -6,7 +6,7 @@ from pathlib import Path
 import numpy as np
 
 from motor import PLAN_HZ, X1, X2, Y1, Y2, check
-from paths import DATA, TRAJECTORIES, TRAJECTORY
+from paths import DATA, MOTIONS, result
 
 
 def verify(lab):
@@ -18,7 +18,7 @@ def verify(lab):
     if not cfg['use_torque_speed_curve'] or [cfg[k] for k in ('X1','X2','Y1','Y2')] != [X1,X2,Y1,Y2]:
         raise ValueError(f'Deployment motor configuration changed: {cfg}')
     print('Deployment motor:', cfg)
-    for name in ('back', 'front'):
+    for name in MOTIONS:
         plan = np.load(DATA / (name + '_opt.npz'))
         np.testing.assert_allclose(np.diff(plan['t']), 1/PLAN_HZ)
         tau, omega = plan['tau'], plan['velocity'][:,3:]
@@ -29,8 +29,11 @@ def verify(lab):
         expected = reference.clip_torque_speed(effort, speed, cfg)
         np.testing.assert_allclose(effort, expected, atol=1e-6, rtol=0)
         print(name, len(tau), 'planner nodes passed')
-    d = np.load(TRAJECTORY)
-    cmd = np.load(TRAJECTORIES / 'go2_50hz.npz')
+        with np.load(result(name,'_1khz.npz')) as d, np.load(result(name,'_50hz.npz')) as cmd:
+            verify_motion(reference,cfg,name,d,cmd)
+
+
+def verify_motion(reference,cfg,name,d,cmd):
     np.testing.assert_allclose(np.diff(cmd['time']), 1/PLAN_HZ)
     np.testing.assert_array_equal(cmd['joint_names'],d['joint_names'])
     order = [list(d['joint_names']).index(name+'_joint') for name in d['actuator_names']]
@@ -47,10 +50,9 @@ def verify(lab):
     delta = np.abs(expected-d['ctrl'])
     print('Control samples:', len(delta), 'maximum absolute difference (Nm):',delta.max())
     np.testing.assert_allclose(d['ctrl'],expected,atol=1e-10,rtol=0)
-    for label,s in [('back',slice(0,2300)),('front',slice(2300,None))]:
-        print(label,'peak speed (rad/s):',np.abs(w[s]).max(),
-              'peak torque (Nm):',np.abs(d['ctrl'][s]).max(),
-              'samples clipped:',np.count_nonzero((np.abs(raw[s, :][:,order]-expected[s])>1e-8).any(axis=1)))
+    print(name,'peak speed (rad/s):',np.abs(w).max(),
+          'peak torque (Nm):',np.abs(d['ctrl']).max(),
+          'samples clipped:',np.count_nonzero((np.abs(raw[:,order]-expected)>1e-8).any(axis=1)))
 
 
 if __name__ == '__main__':
