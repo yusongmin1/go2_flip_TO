@@ -15,7 +15,7 @@ fig,axs=plt.subplots(3,2,figsize=(14,8.6),sharex=True)
 fig.subplots_adjust(left=.083,bottom=.105,right=.974,top=.795,wspace=.19,hspace=.32)
 fig.text(.047,.92,'Go2    /    前后空翻动力学',fontsize=23,c=ink,weight='bold')
 fig.text(.953,.923,'MuJoCo    ·    1 kHz 仿真记录',ha='right',fontsize=14,c=ink)
-for col,(i,launch,land,title) in enumerate([(400,569,886,'01    后空翻'),(2600,570,880,'02    前空翻')]):
+for col,(i,launch,land,title) in enumerate([(400,569,899,'01    后空翻'),(2600,567,898,'02    前空翻')]):
     ax=axs[:,col]
     s=slice(i,i+1501)
     t=np.arange(1501)*.001
@@ -58,10 +58,10 @@ fig.subplots_adjust(left=.083,bottom=.105,right=.974,top=.80,wspace=.23,hspace=.
 fig.text(.047,.925,'Go2    /    落地轨迹对比',fontsize=23,c=ink,weight='bold')
 fig.text(.953,.928,'对齐基准为首次触地    ·    0 ms',ha='right',fontsize=14,c=ink)
 t=np.arange(-60,801)
-for col,(t0,t1,title) in enumerate([(1302,1286,'01    后空翻'),(3502,3480,'02    前空翻')]):
+for col,(t0,t1,title) in enumerate([(1286,1299,'01    后空翻'),(3480,3498,'02    前空翻')]):
     ax=axes[:,col]
     ax[0].set_title(title,loc='left',pad=19,fontsize=17,color=ink)
-    for a,txt in zip(ax,['前后足间距 (cm)','基座高度 (cm)','机身俯仰角 (°)']):
+    for a,txt in zip(ax,['前后足间距 (cm)','雷达离地间隙 (cm)','机身俯仰角 (°)']):
         a.grid(axis='y',color='#e0e9ef',linewidth=.8)
         a.set_axisbelow(True)
         a.spines[['top','left','right']].set_visible(False)
@@ -71,15 +71,16 @@ for col,(t0,t1,title) in enumerate([(1302,1286,'01    后空翻'),(3502,3480,'02
         a.set_xlim(-60,800)
         a.set_xticks(np.arange(0,801,100))
         a.set_ylabel(txt,color=ink)
-    for arr,o,c,l,ls in [(old,t0,'#899cad','第一版','--'),(d,t1,aqua,'修订版','-')]:
+    for arr,o,c,l,ls in [(old,t0,'#899cad','修改前','--'),(d,t1,aqua,'修改后','-')]:
         v=arr['qpos'][t+o]
         x=arr['foot_center'][t+o,:,0]
         span=50*(x[:,0]+x[:,1]-x[:,2]-x[:,3])
-        for k,y in enumerate([span,100*v[:,2],np.rad2deg(np.arctan2(2*(v[:,3]*v[:,5]-v[:,4]*v[:,6]),1-2*(v[:,5]**2+v[:,6]**2)))]):
+        for k,y in enumerate([span,100*arr['lidar_clearance'][t+o],np.rad2deg(np.arctan2(2*(v[:,3]*v[:,5]-v[:,4]*v[:,6]),1-2*(v[:,5]**2+v[:,6]**2)))]):
             ax[k].plot(t,y,color=c,lw=2.7,label=l,ls=ls)
         ax[0].scatter(150,span[210],s=45,c=c,zorder=4)
-        ax[0].annotate(f'{span[210]:.1f}',xy=(150,span[210]),xytext=(9,7),textcoords='offset points',color=ink)
+        ax[0].annotate(f'{span[210]:.1f}',xy=(150,span[210]),xytext=(9,9 if arr is old else -18),textcoords='offset points',color=ink)
     ax[0].set_ylim(-6,80)
+    ax[1].set_ylim(bottom=0)
     ax[0].legend(loc='lower right',frameon=False,ncol=2,fontsize=11)
     ax[2].set_xlabel('相对首次触地时间 (ms)',color=ink)
 fig.text(.047,.021,'圆点对应触地后 150 ms。间距为前后两对足端中心沿世界 X 轴的距离。俯仰角以水平为零，低头为正。',fontsize=11,c='#49687b')

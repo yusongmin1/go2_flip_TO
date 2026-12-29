@@ -21,26 +21,25 @@ def view(i,arr,x):
     data.qpos[:]=arr['qpos'][i]
     mj.mj_forward(model,data)
     renderer.update_scene(data,camera=cam)
-    foot=arr['foot_center'][i,:,0]
-    return renderer.render(),50*(foot[0]+foot[1]-foot[2]-foot[3])
+    return renderer.render()
 def make(front,offset):
     img=Image.new('RGB',(1920,1000),(18,34,47))
     dr=ImageDraw.Draw(img)
     def label(x,y,s,n,col=white,anchor='lm'):
         dr.text((x,y),s,font=font(n),fill=col,anchor=anchor)
-    raw,prev,now=(146,3502,3480) if front else (80,1302,1286)
+    raw,prev,now=(146,3480,3498) if front else (80,1286,1299)
     ref=frames[raw+round(.03*offset)]
-    first,l1=view(prev+offset,old,-.096 if front else -.426)
-    second,l2=view(now+offset,new,.01 if front else -.331)
+    first=view(prev+offset,old,.01 if front else -.331)
+    second=view(now+offset,new,.02 if front else -.33)
     title='02    前空翻' if front else '01    后空翻'
     label(38,58,title+'    /    落地对比',43)
     label(1880,58,'0.25×     ·     相对首次触地    %+.3f s'%(offset/1000),32,mint,'rm')
-    for i,(arr,txt,sub) in enumerate([(ref,'原片','触地时刻为估计值'),(first,'第一版','前后足间距  %.1f cm'%l1),(second,'修订版','前后足间距  %.1f cm'%l2)]):
+    for i,(arr,txt,sub) in enumerate([(ref,'原片','触地时刻为估计值'),(first,'修改前','雷达离地  %.1f cm'%(100*old['lidar_clearance'][prev+offset])),(second,'修改后','雷达离地  %.1f cm'%(100*new['lidar_clearance'][now+offset]))]):
         left=36+624*i
         c=mint if i==2 else white
         img.paste(Image.fromarray(arr),(left,116))
         label(left,884,txt,35,c)
-        label(left,947,sub if i==0 or offset>=100 else '触地后 100 ms 起标距',29,(183,206,223))
+        label(left,947,sub,29,(183,206,223))
         dr.line((left,105,left+599,105),fill=c,width=4)
     return np.asarray(img)
 test=False

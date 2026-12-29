@@ -7,7 +7,7 @@ import casadi as c
 import numpy as np
 from scipy.interpolate import PchipInterpolator
 
-def dynamics():
+def dynamics(back):
     q,v,a=[c.SX.sym(k,7) for k in 'qva']
     f=c.SX.sym('f',4)
     def R(t,x,z):
@@ -20,7 +20,7 @@ def dynamics():
         return j.T@(m*(acc+[0,9.81]))+w.T*(I*(w@a))
     b=q[:2]; p=q[2]
     tau=rigid(b+R(p,.021112,-.005366),p,6.921,.098077)
-    feet=[]; gaps=[]; knees=[]
+    feet=[]; gaps=[]; knees=[]; reach=[]
     for k,s in enumerate([1,-1]):
         h=b+R(p,s*.1934,0)
         tau+=2*rigid(h+R(p,-s*.0054,-.000105),p,.678,.000884)
@@ -34,19 +34,24 @@ def dynamics():
         tau-=c.jacobian(pt,q).T@f[k*2:k*2+2]
         feet.extend([pt[0],foot[1]-.022])
         knees.append(knee)
+        reach.append([s*.1934,s*.1934-.213*c.sin(u-p),s*.1934-.213*(c.sin(u-p)+c.sin(l-p))])
         gaps.extend([knee[1]-.031,h[1]-.069,(knee+R(l,.02,-.18))[1]-.016])
-    gaps.extend([(b+R(p,.293,-.06))[1]-.064,(b+R(p,.335,.055))[1]-.012,
+    # Radius 47 mm. Reserve additional space for tracking errors in 3D.
+    min_center = .135 if back else .130
+    gaps.extend([(b+R(p,.293,-.06))[1]-min_center,(b+R(p,.335,.055))[1]-.012,
                  (b+R(p,-.245,.06))[1]-.017,c.sumsqr(knees[0]-knees[1])-.08**2])
+    # Keep the two leg chains separated along the trunk axis, even inverted.
+    separation = .105 if back else .100
+    gaps.extend([xf-xr-separation for xf in reach[0] for xr in reach[1]])
     motors=tau[3:]/2+.01*a[3:]+.01*v[3:]
     return c.Function('inverse',[q,v,a,f],[tau[:3],motors,c.vertcat(*feet),c.vertcat(*gaps)])
 
 def solve(name):
     back=name=='back'
-    sign=-1 if back else 1
     scale=2; dt=.01/scale; n=150*scale+1; i=np.arange(n)
-    release=35; launch=57; land=88; recover=97 if back else 96
-    approach=.005 if back else .01
-    mu=.73 if back else .77
+    release=35; launch=57; land=90; recover=99 if back else 98
+    approach=.009
+    mu=.79 if back else .815
     release,launch,land,recover=np.array([release,launch,land,recover])*scale
     # pose targets drawn from phase landmarks. Angles around Y in radians.
     rest=[0,.293,0,.88,-1.77,.88,-1.77]
@@ -56,7 +61,7 @@ def solve(name):
         end=[-.37,bridge[0],bridge[1]-2*np.pi,*bridge[2:]]
     else:
         rest=[0,*bridge]
-        end=[.39,.272,2*np.pi,0.32,-1.56,1.24,-1.8]
+        end=[.39,.28,2*np.pi,.68,-1.56,1.12,-1.8]
     if back:
         keys=[[27,.015,.232,.06,1,-2,1,-2],[35,-.045,.27,-.1,.58,-1.55,.83,-2],
               [46,-.128,.37,-.97,.15,-1.8,1.62,-2],
@@ -87,7 +92,7 @@ def solve(name):
     dQ=Q[:,1:]-Q[:,:-1]
     V=c.horzcat(0*dQ[:,0],dQ)/dt
     A=(c.horzcat(dQ,0*dQ[:,0])/dt-V)/dt
-    D,U,P,G=dynamics().map(n)(Q,V+.5*dt*A,A,F)
+    D,U,P,G=dynamics(back).map(n)(Q,V+.5*dt*A,A,F)
     opt.subject_to(D==0)
     opt.subject_to(c.vec(G)>=0)
     opt.subject_to(Q[0,0]==0)
@@ -101,8 +106,10 @@ def solve(name):
     if not back:
         opt.subject_to(Q[3,0]==rest[3])
         opt.subject_to(Q[5,0]==rest[5])
-    opt.subject_to(Q[3,-1]==end[3])
-    opt.subject_to(Q[5,-1]==end[5])
+        opt.subject_to(Q[5,-1]-Q[3,-1]>=.52)
+    else:
+        opt.subject_to(Q[3,-1]==end[3])
+        opt.subject_to(Q[5,-1]==end[5])
     for k in range(2):
         first=(k==0)==back
         stop=release if first else launch
@@ -123,9 +130,11 @@ def solve(name):
             opt.subject_to(opt.bounded(0,fz[l:r],730))
             opt.subject_to(fx[l:r]<=mu*fz[l:r])
             opt.subject_to(-fx[l:r]<=mu*fz[l:r])
-    for j,(lo,hi) in enumerate([(-1.54,3.45),(-2.68,-.89),(-.49,4.5),(-2.68,-.89)]):
-        u=22.7 if j%2==0 else 43
-        vel=29 if j%2==0 else 16
+    knee_min, rear_max = (-2.54,3.) if back else (-2.65,3.15)
+    torque = (22.7,43) if back else (23.25,44)
+    for j,(lo,hi) in enumerate([(-1.54,3.45),(knee_min,-.89),(-.49,rear_max),(knee_min,-.89)]):
+        u=torque[j%2]
+        vel=29 if j%2==0 else (16 if back else 19)
         opt.subject_to(opt.bounded(lo,Q[3+j,:],hi))
         opt.subject_to(opt.bounded(-vel,V[3+j,:],vel))
         opt.subject_to(opt.bounded(-u,U[j,:],u))
@@ -143,12 +152,23 @@ def solve(name):
             x=P[2*k,a]+.022*(Q[2,a]+Q[3+2*k,a]+Q[4+2*k,a])-Q[0,a]
             z=P[2*k+1,a]+.022
             nonlocal cost
-            cost+=12000*((x-dx)**2+(z-h)**2)
+            cost+=(2000 if back else 2900)*((x-dx)**2+(z-h)**2)
     if back:
         swing(1,[(-6,-.21,.72),(-3,-.24,.59),(0,-.26,.45),(3,-.28,.28),(6,-.33,.14)])
     else:
         swing(0,[(-6,.22,.64),(-3,.31,.56),(0,.39,.41),(3,.42,.23),(6,.4,.08)])
         cost+=17000*(Q[0,land]-.33)**2
+    # Dampen residual motion after compression. Keep the four paws planted.
+    settle = 233 if back else 240
+    tail = slice(settle,n)
+    cost+=c.sumsqr(c.diag([55,70,20,4,3,4,3])@(Q[:,tail]-c.repmat(Q[:,-1],1,n-settle)))
+    cost+=.6*c.sumsqr(V[:,tail])
+    if back:
+        cost+=10000*c.sumsqr(Q[0,216:]-Q[0,-1])
+    else:
+        # Extra LiDAR clearance while the front legs absorb the landing.
+        sl = slice(190,240)
+        opt.subject_to(Q[1,sl]-.293*c.sin(Q[2,sl])-.060*c.cos(Q[2,sl])>=.187)
     opt.minimize(cost)
     warm=np.load(DATA / (name+'_seed.npz'))
     opt.set_initial(Q,warm['q'].T)

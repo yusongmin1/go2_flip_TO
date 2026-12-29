@@ -15,6 +15,7 @@ model=mj.MjModel.from_xml_path(str(SCENE))
 data=mj.MjData(model)
 with np.load(TRAJECTORY) as f:
     feet=f['foot_center']
+    lidar=f['lidar_clearance']
     q,com,pitch=(f[k] for k in ['qpos','com','pitch'])
 cam=mj.MjvCamera()
 def camera(slow):
@@ -37,11 +38,10 @@ def font(n,bold=True):
 white=(248,251,255); mint=(88,252,209); gold=(255,198,88); navy=(19,35,47)
 def overlay(frame,idx,front):
     start=2600 if front else 400
-    stops=[2949,3170,3480,3559,3690] if front else [748,969,1286,1369,1490]
-    labels=['屈腿蓄力','前足支撑' if front else '后足支撑','腾空翻转','后足着地' if front else '前足着地','屈腿缓冲','恢复站立']
+    stops=[2948,3167,3498,3569,3820] if front else [749,969,1299,1387,1570]
+    labels=['屈腿蓄力','前足支撑' if front else '后足支撑','腾空翻转','后足着地' if front else '前足着地','屈腿缓冲','站稳']
     title='02    前空翻' if front else '01    后空翻'
     phase=labels[np.searchsorted(stops,idx,side='right')]
-    if front and 3850<=idx<4190: phase='前足收步'
     origin=start+70
     for path,color in [(nose,gold),(center,mint)]:
         points=path[origin:idx+1:2].copy()
@@ -65,7 +65,7 @@ def overlay(frame,idx,front):
     label(74,80,'GO2     /     MuJoCo     •     0.25×',31,mint)
     label(70,162,title,63)
     label(74,252,phase,42,white,False)
-    for y,col,txt in [(902,mint,'整机质心'),(970,gold,'机头参考点')]:
+    for y,col,txt in [(902,mint,'整机质心'),(970,gold,'雷达中心')]:
         dr.line((77,y,146,y),col,5)
         dr.ellipse((104,y-9,122,y+9),fill=col)
         label(174,y,txt,33)
@@ -74,10 +74,12 @@ def overlay(frame,idx,front):
     label(1840,277,'累计俯仰角',34,white,False,'rm')
     angle=round(np.rad2deg(pitch[idx]-pitch[start]))
     label(1840,353,f'{angle:+d}°',64,white,True,'rm')
+    label(1840,465,'雷达离地间隙',34,white,False,'rm')
+    label(1840,534,f'{100*lidar[idx]:.1f} cm',53,gold,True,'rm')
     if idx>=stops[3]:
         length=100*(feet[idx,:2,0].mean()-feet[idx,2:,0].mean())
-        label(1840,468,'前后足间距',34,white,False,'rm')
-        label(1840,544,f'{length:.1f} cm',53,white,True,'rm')
+        label(1840,646,'前后足间距',34,white,False,'rm')
+        label(1840,715,f'{length:.1f} cm',53,white,True,'rm')
     label(1840,970,f'{(idx-start)/1000:.3f} s',42,white,True,'rm')
     return np.asarray(im)
 def draw(idx,mode):
@@ -94,7 +96,7 @@ if __name__=='__main__':
     tip=[]
     for row in q:
         v=np.zeros(3)
-        mj.mju_rotVecQuat(v,np.array([.325,0,-.025]),row[3:7])
+        mj.mju_rotVecQuat(v,np.array([.28945,0,-.046825]),row[3:7])
         tip.append(row[:3]+v)
     nose=project(np.array(tip))
     with mj.Renderer(model,height=H,width=W) as renderer:
