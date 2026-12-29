@@ -3,17 +3,25 @@ import os
 os.environ['OPENBLAS_NUM_THREADS']='1'
 import mujoco as mj
 import numpy as np
+import motor
 from scipy.interpolate import CubicSpline
 from clearance import MeshClearance
+from events import phases
 m=mj.MjModel.from_xml_path(str(SCENE))
 dt=m.opt.timestep
 order=m.jnt_qposadr[m.actuator_trnid[:,0]]-7
 legs=['FL','FR','RL','RR']
 feet=[m.geom(l).id for l in legs]
+
+stride=round(1/(motor.PLAN_HZ*dt))
+assert stride==20 and np.isclose(dt,.001)
+
 def target(name):
+    """One PD command per 20 ms interval, with a static pose at each end."""
     d=np.load(DATA / (name+'_opt.npz'))
     Q,F,U=d['q'],d['force'],d['tau']
-    ts=d['t']; t=np.arange(1501)*dt
+    ts=d['t']
+    np.testing.assert_allclose(np.diff(ts),1/motor.PLAN_HZ)
     j=np.zeros((len(ts),12)); u=j.copy()
     for leg in range(4):
         i=leg//2*2
@@ -21,56 +29,90 @@ def target(name):
         j[:,h+1:h+3]=Q[:,3+i:5+i]
         u[:,h+1:h+3]=U[:,i:i+2]
         u[:,h]=(-1)**(leg+1)*.0955*.5*(F[:,i]*np.sin(Q[:,2])+F[:,i+1]*np.cos(Q[:,2]))
-    spline=CubicSpline(ts,np.c_[Q[:,:3],j],bc_type='clamped')
-    return spline(t),spline(t,1),CubicSpline(ts,u)(t)
+    back=name=='back'
+    release,launch,land,recover=d['phase']*stride
+    # Preview a point inside each interval to compensate for zero-order hold.
+    # Only one setpoint per interval, including during takeoff and impact.
+    mid=np.arange(10,1500,20)
+    flight=mid < land-80
+    offsets=3 if back else np.where(flight,-2,-5)
+    t=np.r_[0,mid+offsets,1500]*dt
+    spline=CubicSpline(ts,j,bc_type='clamped')
+    q,v,ff=spline(t),spline(t,1),CubicSpline(ts,u)(t)
+    gains=np.tile([230.,6.],(len(t),1))
+    gains[1:-1][flight]=[221.1062,4.9763] if back else [84.9754,3.6804]
+    gains[1:-1][(~flight)&(mid<1240)]=[241.407,6.9934] if back else [185.769716,8.191967]
+
+    # Symmetric corrections at the 50 Hz command rate. Indices are in
+    # joint order, with one hip, thigh and calf per leg.
+    knee=2 if back else 8
+    push=9-knee
+    release_nm,thigh_nm,knee_nm,catch,load,brake=(
+        (4.1926,8.8955,-2.442,3.8,3.7024,-.3569) if back else
+        (1.9657,-9.1943,-3.162,1.039671,10.255978,4.781955))
+    pulses=[(release,30,knee,release_nm),(launch-30,40,push,thigh_nm),
+            (launch-30,40,push+1,knee_nm),(recover,65,knee,catch),
+            (recover+30,60,push+1,load),(recover+60,60,push,brake)]
+    if not back:
+        pulses.extend([(1090,60,8,-2.967962),(1130,60,2,0.700801),
+                       (1170,60,8,-2.444675),(1190,60,2,2.174994)])
+        # Change damping and load distribution during four-foot recovery.
+        gains[46:63]+=[-13.1937985, -0.8059493]
+        corrections=[-2.582152, -2.2702645, 4.430745, -3.4859615, 2.2055436, 0.6698806, 1.3866846, -2.8084964]
+        centers=(950,990,1030,1070,1110,1170,1070,1110)
+        joints=(8,2,2,8,8,2,1,7)
+        pulses.extend((t,50,j,a) for t,j,a in zip(centers,joints,corrections))
+    for center,width,joint,amp in pulses:
+        weight=np.maximum(0,1-abs(mid-center)/width)
+        ff[1:-1,joint:joint+4:3]+=amp*weight[:,None]
+    if not back:
+        # Check extension before forefoot impact.
+        ff[46:50,2:6:3]+=np.array([-2.3606326, -4.3239445, 2.048577, 1.8986015])[:,None]
+        # Lateral balance at compression and rebound.
+        for center,amp in [(970,0.0292754),(1050,-0.2196578)]:
+            ff[46:63,::3]+=amp*np.maximum(0,1-abs(mid[45:62]-center)/75)[:,None]
+    cmd=np.c_[q,v,ff,gains]
+    if not back:
+        cmd[63:]=cmd[-1]  # finish the recovery without stepping
+        cmd[63:,36:]=[200.,10.]  # extra damping in the final hold
+    return cmd
+
 
 def sequence():
-    back=target('back')
-    front=target('front')
-    front[0][:,0]+=back[0][-1,0]
-    front[0][:,2]-=2*np.pi
-    return [np.vstack((np.tile(b[0],(400,1)),b,np.tile(b[-1],(699,1)),f,np.tile(f[-1],(700,1)))) for b,f in zip(back,front)]
-Q,V,U=sequence()
+    back,front=target('back'),target('front')
+    return np.vstack((np.tile(back[0],(20,1)),back[1:-1],
+                      np.tile(back[-1],(35,1)),front[1:-1],
+                      np.tile(front[-1],(36,1))))
+
+
+commands=sequence()
+samples=(len(commands)-1)*stride+1
+
 def start():
     d=mj.MjData(m)
-    d.qpos[:7]=[0,0,Q[0,1]+.001,1,0,0,0]
-    d.qpos[7:]=Q[0,3:]
+    d.qpos[:7]=[0,0,np.load(DATA/'back_opt.npz')['q'][0,1]+.001,1,0,0,0]
+    d.qpos[7:]=commands[0,:12]
     return d
-limits=m.actuator_ctrlrange[:,1]
+
+
 def run(d,first,last):
     records=np.zeros((last-first,49))
     for i in range(first,last):
-        back=i<2300
-        t=i-(400 if back else 2600)
-        # Feedforward corrections for release, final push and impact.
-        A,B,C,pulse,kp,kd=(
-            (7.8909,7.5831,1.1434,-4.0843,209.0668,7.8143) if back else
-            (-2.6136,3.7834,-4.5844,-2.6491,274.8461,6.1703))
-        K,D=(kp,kd) if 830<=t<1250 else (230.,6.)
-        tau=U[i]+K*(Q[i,3:]-d.qpos[7:])+D*(V[i,3:]-d.qvel[6:])
-        j=2 if back else 8
-        if 335<t<365:
-            tau[j:j+4:3]+=A*np.sin(np.pi*(t-335)/30)
-        if 545<t<580:
-            h=7 if back else 1
-            tau[h:h+4:3]+=B*np.sin(np.pi*(t-545)/35)
-            tau[h+1:h+5:3]+=C*np.sin(np.pi*(t-545)/35)
-        if 935<t<1045:
-            tau[j:j+4:3]+=pulse*np.sin(np.pi*(t-935)/110)
-        # Support the rear knees as the forefeet take load during the front flip.
-        if not back and 972<t<1036:
-            tau[8::3]+=6.75*np.sin(np.pi*(t-972)/64)**2
-        d.ctrl[:]=np.minimum(np.maximum(tau[order],-limits),limits)
+        cmd=commands[i//stride]
+        w=d.qvel[6:]
+        tau=cmd[24:36]+cmd[36]*(cmd[:12]-d.qpos[7:])+cmd[37]*(cmd[12:24]-w)
+        d.ctrl[:]=motor.clip(tau,w)[order]
         records[i-first,:19]=d.qpos
         records[i-first,19:37]=d.qvel
         records[i-first,37:]=d.ctrl
         mj.mj_step(m,d)
     return records
+
 def pitch(r):
     return np.unwrap(2*np.arctan2(r[:,5],r[:,3]))
 
 def save_simulation():
-    r=run(start(),0,len(Q))
+    r=run(start(),0,samples)
     # Replay controls from the same initial state without correcting any state.
     d=start()
     force=np.zeros((len(r),4)); xyz=[]; com=[]; clearance=[]
@@ -92,10 +134,11 @@ def save_simulation():
             mj.mj_contactForce(m,d,j,f)
             force[i,feet.index(b)]+=f[0]
     assert np.all(r[:,7:19]>m.jnt_range[1:,0]) and np.all(r[:,7:19]<m.jnt_range[1:,1])
-    assert np.all(np.abs(r[:,37:])<=limits)
+    motor.check(r[:,37:],r[:,25:37][:,order])
+    assert np.all(np.abs(r[:,37:])<=m.actuator_ctrlrange[:,1])
     p=pitch(r)
     assert abs(p[2400]+2*np.pi-.032)<.02 and abs(p[-1])<.02 and np.linalg.norm(r[-1,19:25])<.01
-    t=np.arange(len(Q))*dt
+    t=np.arange(samples)*dt
     com=np.array(com)
     xyz=np.array(xyz)
     for begin, end in [(1100,1600),(3300,3800)]:
@@ -105,14 +148,20 @@ def save_simulation():
         if begin==3300:
             assert contacts[1]<contacts[0]
             # Foot sphere radius plus contact margin and 0.1 mm tolerance.
-            assert xyz[max(contacts):,:,2].max()<.0231
+            all_down=max(begin+np.flatnonzero(f>0)[0] for f in force[begin:end].T)
+            print('fourth foot (ms), peak foot center after landing (m)',all_down,xyz[all_down:,:,2].max())
+            assert xyz[all_down:,:,2].max()<.0231
         else:
             assert contacts[0]<contacts[1]
     lidar,leg_gap=np.array(gaps).T
     print('LiDAR collision sphere, visual mesh, leg separation (m)',min(clearance),lidar.min(),leg_gap.min())
     print('lowest landing clearance',lidar[1200:1600].min(),lidar[3400:3800].min())
     assert min(clearance)>.08 and lidar.min()>.09 and lidar[3400:3800].min()>.14
-    assert leg_gap.min()>.05 and leg_gap[3167:3498].min()>.09
+    events=phases(force)
+    print('contact events',events)
+    air=slice(*events[1,1:3])
+    print('front flip mesh separation (m)',leg_gap[air].min())
+    assert leg_gap.min()>.05 and leg_gap[air].min()>.09
     assert np.all(force[3900:]>0)
     assert np.ptp(r[3900:,:3],axis=0).max()<.005
     assert np.ptp(r[4100:,:3],axis=0).max()<.0005
@@ -129,6 +178,13 @@ def save_simulation():
         lidar_clearance=lidar,leg_gap=leg_gap,foot_center=xyz,foot_normal_N=force,com=com,pitch=p,
         joint_names=[m.joint(i).name for i in range(1,m.njnt)],
         actuator_names=[m.actuator(i).name for i in range(m.nu)],foot_names=legs)
+    # Held outer-loop commands in joint order, plus corresponding 50 Hz states.
+    np.savez_compressed(TRAJECTORIES/'go2_50hz.npz',time=t[::stride],
+        qpos=r[::stride,:19],qvel=r[::stride,19:37],
+        applied_torque=r[::stride,37:][:,np.argsort(order)],
+        position_target=commands[:,:12],velocity_target=commands[:,12:24],
+        feedforward=commands[:,24:36],kp=commands[:,36],kd=commands[:,37],
+        joint_names=[m.joint(i).name for i in range(1,m.njnt)])
     names=['time_s','x','y','z','qw','qx','qy','qz','pitch_rad','com_x','com_y','com_z']
     names += [m.joint(i).name for i in range(1,m.njnt)]+[leg+'_Fz_N' for leg in legs]
     names += ['lidar_clearance_m','leg_gap_m']

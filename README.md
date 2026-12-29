@@ -1,14 +1,14 @@
-# Go2 空翻 · 雷达间隙与落地稳定性
+# Go2 空翻 · 50 Hz 规划与 Go2HV 电机约束
 
 [完整视频](results/videos/go2_flips.mp4) · [落地对比](results/videos/go2_compare.mp4) · [原速回放](results/videos/go2_realtime.mp4) · [后翻慢放](results/videos/back_slow.mp4) · [前翻慢放](results/videos/front_slow.mp4)
 
-修改前的工程已保存到 Git 提交 `fda3277`，标签为 `backup-before-clearance`。当前结果位于 [results](results/)。
+当前结果使用 50 Hz 规划和目标更新。上一个 200 Hz 规划版本保存在 Git 提交 `e644dd8`，标签为 `backup-after-clearance`。
 
 | 目录 | 内容 |
 | --- | --- |
 | [results/videos](results/videos/) | 原速、慢放和对比视频 |
-| [results/trajectories](results/trajectories/) | 1 kHz 仿真轨迹，可选 [NPZ](results/trajectories/go2_flips.npz) 或 [CSV](results/trajectories/go2_flips.csv) |
-| [results/plots](results/plots/) | [落地对比图](results/plots/landing.png) 和 [动力学曲线](results/plots/go2_traces.png) |
+| [results/trajectories](results/trajectories/) | [50 Hz 控制目标和状态](results/trajectories/go2_50hz.npz)，1 kHz 仿真轨迹可选 [NPZ](results/trajectories/go2_flips.npz) 或 [CSV](results/trajectories/go2_flips.csv) |
+| [results/plots](results/plots/) | [力矩与转速](results/plots/torque_speed.png)、[落地对比图](results/plots/landing.png) 和 [动力学曲线](results/plots/go2_traces.png) |
 | [scripts](scripts/) | 规划、仿真、回放、绘图和录制脚本，路径由 [paths.py](scripts/paths.py) 统一管理 |
 | [model](model/) | MuJoCo 场景、Go2 模型与网格 |
 | [data](data/) | 求解初值、优化结果和对比用的修改前采样数据 |
@@ -16,46 +16,54 @@
 
 在项目根目录运行 `python scripts/replay.py --speed 0.25` 可打开 MuJoCo 慢放窗口。无桌面环境时可运行 `python scripts/replay.py --verify` 验证力矩回放。
 
-## 动作与测量
+## 规划、跟踪与限幅
 
-原片是 30 fps 的单视角录屏。对比视频用第 80 帧和第 146 帧估计后翻、前翻的首次触地时刻，可能有数帧误差。原片只提供动作和时序参考，以下厘米数均由 MuJoCo 仿真测得。
+- [plan.py](scripts/plan.py) 用 CasADi 和 IPOPT 离线优化两段矢状面动作。每段 1.5 秒，包含首尾共 76 个节点，间隔 20 ms。50 Hz 指规划离散频率，不代表求解器每秒重新求解 50 次。
+- [simulate.py](scripts/simulate.py) 在每个区间内选择一个预瞄点，生成一次位置、速度、前馈和 PD 增益指令。指令保持 20 ms。MuJoCo 每 1 ms 用实际关节状态计算 PD 力矩、限幅并积分。两次空翻之间没有重置状态。
+- [motor.py](scripts/motor.py) 保存了 `go2_rl_lab-lab3.0/deploy/deploy_mujoco/config.yaml` 的 motor 参数。12 个关节均按该项目的 `utils/mujoco.py::clip_torque_speed` 处理。低速下，力矩与速度同号时上限为 20.2 N·m，反向或零速时为 23.4 N·m。超过 13.5 rad/s 后，两个上限均线性下降，到 30 rad/s 归零。没有给膝关节额外乘减速比。
+- 规划时对后翻和前翻分别使用曲线上限的 98% 和 95%。制动力矩在 0–2 rad/s 内采用保守的平滑过渡。侧摆力矩按支撑力矩估算。规划区间平均角速度另设 26 和 24 rad/s 的余量约束，实际仿真按瞬时速度使用完整曲线，并核对峰值不超过 30 rad/s。
+- 本次只移植力矩–转速约束。保留当前 Go2 模型、足端接触、惯量、控制器与积分设置。没有移植训练环境的随机延迟、策略或全部执行器参数。仅用于仿真，未验证真机可行性。
 
-- 后翻先屈腿，前足离地，后腿蹬伸带动向后翻转。前足在 1.299 秒接地，后足在 1.387 秒接地。调整前腿接地姿态后，机头向地面俯冲的幅度减小。
-- 前翻由前足完成最后的蹬地。限制后大腿旋转范围，并沿机身纵轴约束前后腿的间距。后足在 3.498 秒接地，前足在 3.569 秒接地。取消旧版主动收步，四足在落点屈腿缓冲、恢复站姿。
-- 前翻四足接地后，缓冲期间部分足端的法向力短暂降至零。3.802 秒起四足持续承重。最后 0.7 秒，机身前后位置的极差约 0.092 毫米，各足中心在各坐标轴上的极差均小于 0.03 毫米。
+![力矩与转速](results/plots/torque_speed.png)
 
-| 指标 | 修改前 | 修改后 |
+## 仿真结果
+
+| 测量项目 | 后空翻 | 前空翻 |
 | --- | ---: | ---: |
-| 后翻落地最低雷达间隙 | 3.35 cm | 9.75 cm |
-| 前翻起跳最低雷达间隙 | 2.82 cm | 9.45 cm |
-| 前翻落地最低雷达间隙 | 12.15 cm | 15.15 cm |
-| 后翻触地后 150 ms 的前后足间距 | 57.2 cm | 56.4 cm |
-| 前翻触地后 150 ms 的前后足间距 | 61.4 cm | 51.5 cm |
-| 后翻连续腾空时间 | 317 ms | 330 ms |
-| 前翻连续腾空时间 | 310 ms | 331 ms |
+| 首次触地及足对 | 1.296 s 前足 | 3.462 s 后足 |
+| 第二对足开始接地 | 1.395 s | 3.595 s |
+| 连续腾空 | 340 ms | 262 ms |
+| 峰值关节速度 | 22.84 rad/s | 27.65 rad/s |
+| 限幅后峰值力矩 | 23.4 N·m | 23.4 N·m |
+| 至少一个关节触发限幅的采样数 | 511 | 593 |
+| 落地阶段雷达最低间隙 | 10.75 cm | 17.39 cm |
+| 触地后 150 ms 前后足间距 | 55.2 cm | 46.2 cm |
+| 腾空中前后腿纵向最小间隔 | 11.12 cm | 9.09 cm |
 
-雷达间隙取机头外壳网格 `base_0` 和 `base_1` 的最低点到平地的竖直距离。落地统计窗口为首次触地后的 260 ms，起跳窗口为前翻开始至完全离地。足间距取两前足中心平均 X 坐标减去两后足中心平均 X 坐标。慢放画面中绿色为整机质心，黄色为雷达中心参考点，短白线为右侧足端轨迹。慢放时间以每次动作开始为零点。
+[verify_motor.py](scripts/verify_motor.py) 直接导入外部工程的部署函数，检查两段规划节点，并用保存的 50 Hz 指令和 1 kHz 实际状态重建每一拍的限幅前力矩。4,801 个时刻共 57,612 个关节值，限幅后最大差值约为 3.55 × 10⁻¹⁵ N·m。计数按全程 2.3 秒处分段。力矩回放的位置、速度最大绝对误差均为零。
 
-[clearance.py](scripts/clearance.py) 在每个 1 ms 采样点把四腿可视网格投影至机身纵轴。前腿最后缘与后腿最前缘之间的正间隔给出几何距离下界，负值本身不能证明穿插。新版前翻腾空段最小间隔为 10.63 cm。另用 Coal 对两次空翻附近共 1,300 个时刻的不同腿之间、机身与小腿及脚之间做了三角网格复查。旧版在 3.362–3.379 秒左右两侧均有前小腿与后大腿相交，新版在所查时刻均未检出相交。
+前翻起跳最低雷达间隙 11.04 cm。3.596 秒第四只脚首次触地，缓冲中个别足端短暂卸载，3.816 秒起四足持续承重。没有主动收步。最后 0.7 秒机身前后位置极差约 0.066 mm，各足中心沿各轴的位置极差均小于 0.1 mm。
 
-![落地阶段](results/plots/landing.png)
+[clearance.py](scripts/clearance.py) 按雷达外壳网格 `base_0` 和 `base_1` 的最低点测量，落地统计窗口为首次接地后 260 ms。腿间隔取前腿最后缘与后腿最前缘在机身纵轴上的投影距离。正值给出前后腿网格距离的下界。MuJoCo 全程只检出足端与地面接触。另用 Coal 检查了 4,801 个时刻的 354 对三角网格，包括不同腿之间以及机身与小腿、脚之间，未检出相交。
 
-## 文件及复现
+原片采用第 80 帧和第 146 帧估计两次首次触地时间。对比视频按首次触地对齐。旧版与新版同时改变了力矩限制、频率和动作参数，差异由这些改动共同造成。
 
-Go2 MJCF 和 OBJ 来自本机 go2_description/mjcf。模型与第一版一致，足端采用三维接触，滑动摩擦系数 0.85。仿真重放从同一个初态连续运行两次空翻，全程用关节力矩驱动，未重置机身。检查了接触几何、关节位置、指令限幅和最终速度。一些电机达到模型力矩上限，未验证真机速度、延迟、热限制和不同地面条件。仅用于仿真，请勿将力矩序列直接下发真机。
+![落地对比](results/plots/landing.png)
 
-- go2_flips.npz 为 1 kHz 实际仿真，含 time、qpos、qvel、ctrl、foot_center、foot_normal_N、com、pitch、lidar_clearance、leg_gap 和各名称数组。四元数顺序 wxyz。长度、时间、角度分别用米、秒、弧度。关节和足端顺序 FL、FR、RL、RR，力矩顺序 FR、FL、RR、RL。
-- go2_flips.csv 提供基座、俯仰角、质心、关节、接触力、雷达间隙与前后腿投影间隔。previous.npz 保存修改前的位姿、足端与间隙数据。
-- plan.py 用 CasADi 和 IPOPT 优化矢状面动力学，加载两个 seed 初值文件，输出两个 opt 文件。simulate.py 用前馈力矩、关节 PD 和分阶段的力矩修正驱动 MuJoCo，并检查间隙、接触顺序与站稳后的位移。record.sh 离屏渲染已记录状态。
+## 文件与复现
 
-在项目根目录运行。当前使用 Python 3.13.9、requirements.txt 所列环境、FFmpeg、EGL 和 Noto Sans CJK 字体。验证仅需 MuJoCo 与 NumPy，交互播放需要桌面显示。
+- `go2_50hz.npz` 含 241 个时间点。布置顺序为 FL、FR、RL、RR，各腿依次为 hip、thigh、calf。包含状态、位置与速度目标、kp、kd、feedforward 和 applied_torque。**feedforward 是限幅前的控制器分量，可能超过电机上限**。applied_torque 是该时刻限幅后实际施加的力矩采样，区间内的变化见完整记录。
+- `go2_flips.npz` 为 1 kHz 仿真记录，含 time、qpos、qvel、ctrl、foot_center、foot_normal_N、com、pitch、lidar_clearance、leg_gap 和名称数组。四元数顺序 wxyz。长度、时间、角度分别用米、秒、弧度。ctrl 为限幅后指令，电机顺序 FR、FL、RR、RL。CSV 提供基座、俯仰角、质心、关节、接触力和间隙。
+- `data/*_seed.npz` 为求解初值，`*_opt.npz` 为 50 Hz 规划节点，`previous.npz` 为对比用的上一版轨迹。
 
-以下命令会重新生成同名文件。已有规划结果时可以跳过前两行。最后一行使用原片重新制作对照视频。
+在项目根目录运行，使用 requirements.txt 所列环境、FFmpeg、EGL 和 Noto Sans CJK 字体。已有优化结果时可跳过前两行。原项目交叉验证另需 PyTorch 和 PyYAML。最后一行使用原始录屏。
 
 ```bash
 python scripts/plan.py back
 python scripts/plan.py front
 python scripts/simulate.py
+python scripts/replay.py --verify
+python scripts/verify_motor.py ~/lab/go2_rl_lab-lab3.0
 python scripts/plot.py
 bash scripts/record.sh
 bash scripts/compare.sh ~/Downloads/2042277467.mp4

@@ -1,4 +1,5 @@
 """Offscreen MuJoCo video of the states recorded by simulate.py."""
+from events import phases
 from paths import SCENE, TRAJECTORY, VIDEOS
 import os
 os.environ.setdefault('MUJOCO_GL','egl')
@@ -14,6 +15,7 @@ W,H,FPS=1920,1080,60
 model=mj.MjModel.from_xml_path(str(SCENE))
 data=mj.MjData(model)
 with np.load(TRAJECTORY) as f:
+    events=phases(f['foot_normal_N'])
     feet=f['foot_center']
     lidar=f['lidar_clearance']
     q,com,pitch=(f[k] for k in ['qpos','com','pitch'])
@@ -38,7 +40,7 @@ def font(n,bold=True):
 white=(248,251,255); mint=(88,252,209); gold=(255,198,88); navy=(19,35,47)
 def overlay(frame,idx,front):
     start=2600 if front else 400
-    stops=[2948,3167,3498,3569,3820] if front else [749,969,1299,1387,1570]
+    stops=events[int(front)]
     labels=['屈腿蓄力','前足支撑' if front else '后足支撑','腾空翻转','后足着地' if front else '前足着地','屈腿缓冲','站稳']
     title='02    前空翻' if front else '01    后空翻'
     phase=labels[np.searchsorted(stops,idx,side='right')]
@@ -62,7 +64,7 @@ def overlay(frame,idx,front):
     dr=ImageDraw.Draw(im)
     def label(x,y,txt,n,col=white,bold=True,anc='lm'):
         dr.text((x,y),txt,font=font(n,bold),fill=col,anchor=anc)
-    label(74,80,'GO2     /     MuJoCo     •     0.25×',31,mint)
+    label(74,80,'GO2     /     50 Hz 规划     •     0.25×',31,mint)
     label(70,162,title,63)
     label(74,252,phase,42,white,False)
     for y,col,txt in [(902,mint,'整机质心'),(970,gold,'雷达中心')]:

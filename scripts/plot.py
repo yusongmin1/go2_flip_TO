@@ -1,5 +1,6 @@
 """Plot the measured simulation results in two independent time windows."""
 from paths import PLOTS, DATA, TRAJECTORY
+from events import phases
 import matplotlib
 matplotlib.use('Agg')
 import matplotlib.pyplot as plt
@@ -10,12 +11,14 @@ fontManager.addfont(font)
 plt.rcParams.update({'font.family':FontProperties(fname=font).get_name(),'axes.unicode_minus':False,'font.size':12})
 PLOTS.mkdir(parents=True, exist_ok=True)
 d=np.load(TRAJECTORY)
+events=phases(d['foot_normal_N'])
 ink='#183043'; aqua='#008476'; amber='#bd580e'; blue='#3264a5'
 fig,axs=plt.subplots(3,2,figsize=(14,8.6),sharex=True)
 fig.subplots_adjust(left=.083,bottom=.105,right=.974,top=.795,wspace=.19,hspace=.32)
 fig.text(.047,.92,'Go2    /    前后空翻动力学',fontsize=23,c=ink,weight='bold')
-fig.text(.953,.923,'MuJoCo    ·    1 kHz 仿真记录',ha='right',fontsize=14,c=ink)
-for col,(i,launch,land,title) in enumerate([(400,569,899,'01    后空翻'),(2600,567,898,'02    前空翻')]):
+fig.text(.953,.923,'50 Hz 规划    ·    1 kHz 仿真记录',ha='right',fontsize=14,c=ink)
+for col,(i,title) in enumerate([(400,'01    后空翻'),(2600,'02    前空翻')]):
+    launch,land=events[col,1:3]-i
     ax=axs[:,col]
     s=slice(i,i+1501)
     t=np.arange(1501)*.001
@@ -48,7 +51,7 @@ for col,(i,launch,land,title) in enumerate([(400,569,899,'01    后空翻'),(260
     ax[2].legend(loc='upper left',frameon=False,ncol=2,fontsize=11)
     ax[2].set_ylabel('成对足端支撑力 (N)',color=ink)
     ax[2].set_xlabel('单次动作时间 (s)',color=ink)
-    ax[2].set_ylim(-12,710)
+    ax[2].set_ylim(bottom=-12)
 fig.text(.047,.021,'俯仰角以每次动作起点为零，低头为正。支撑力取左右足法向力之和，使用 15 ms 滑动平均。',fontsize=11,c='#49687b')
 fig.savefig(PLOTS / 'go2_traces.png',dpi=150)
 
@@ -58,7 +61,9 @@ fig.subplots_adjust(left=.083,bottom=.105,right=.974,top=.80,wspace=.23,hspace=.
 fig.text(.047,.925,'Go2    /    落地轨迹对比',fontsize=23,c=ink,weight='bold')
 fig.text(.953,.928,'对齐基准为首次触地    ·    0 ms',ha='right',fontsize=14,c=ink)
 t=np.arange(-60,801)
-for col,(t0,t1,title) in enumerate([(1286,1299,'01    后空翻'),(3480,3498,'02    前空翻')]):
+previous=phases(old['foot_normal_N'])
+for col,title in enumerate(['01    后空翻','02    前空翻']):
+    t0,t1=previous[col,2],events[col,2]
     ax=axes[:,col]
     ax[0].set_title(title,loc='left',pad=19,fontsize=17,color=ink)
     for a,txt in zip(ax,['前后足间距 (cm)','雷达离地间隙 (cm)','机身俯仰角 (°)']):
@@ -71,7 +76,7 @@ for col,(t0,t1,title) in enumerate([(1286,1299,'01    后空翻'),(3480,3498,'02
         a.set_xlim(-60,800)
         a.set_xticks(np.arange(0,801,100))
         a.set_ylabel(txt,color=ink)
-    for arr,o,c,l,ls in [(old,t0,'#899cad','修改前','--'),(d,t1,aqua,'修改后','-')]:
+    for arr,o,c,l,ls in [(old,t0,'#899cad','原 200 Hz','--'),(d,t1,aqua,'新 50 Hz','-')]:
         v=arr['qpos'][t+o]
         x=arr['foot_center'][t+o,:,0]
         span=50*(x[:,0]+x[:,1]-x[:,2]-x[:,3])
@@ -79,9 +84,37 @@ for col,(t0,t1,title) in enumerate([(1286,1299,'01    后空翻'),(3480,3498,'02
             ax[k].plot(t,y,color=c,lw=2.7,label=l,ls=ls)
         ax[0].scatter(150,span[210],s=45,c=c,zorder=4)
         ax[0].annotate(f'{span[210]:.1f}',xy=(150,span[210]),xytext=(9,9 if arr is old else -18),textcoords='offset points',color=ink)
-    ax[0].set_ylim(-6,80)
+    ax[0].set_ylim(top=80)
     ax[1].set_ylim(bottom=0)
     ax[0].legend(loc='lower right',frameon=False,ncol=2,fontsize=11)
     ax[2].set_xlabel('相对首次触地时间 (ms)',color=ink)
 fig.text(.047,.021,'圆点对应触地后 150 ms。间距为前后两对足端中心沿世界 X 轴的距离。俯仰角以水平为零，低头为正。',fontsize=11,c='#49687b')
 fig.savefig(PLOTS / 'landing.png',dpi=150)
+
+# Align joint and actuator order before comparing torque with shaft velocity.
+from motor import X1, X2, Y1, Y2
+order=[list(d['joint_names']).index(name+'_joint') for name in d['actuator_names']]
+u=d['ctrl']
+v=d['qvel'][:,6:][:,order]
+fig,axes=plt.subplots(1,2,figsize=(13.2,5.8),sharey=True)
+fig.subplots_adjust(left=.075,right=.965,top=.76,bottom=.21,wspace=.15)
+fig.text(.05,.91,'Go2HV    /    力矩与关节角速度',color=ink,fontsize=21,weight='bold')
+fig.text(.955,.915,'50 Hz 目标更新    ·    1 kHz 仿真采样',ha='right',color=ink,fontsize=13)
+for ax,s,title in zip(axes,[slice(400,1901),slice(2600,4101)],['后空翻','前空翻']):
+    ax.set_title(title,loc='left',color=ink,fontsize=16,pad=12)
+    ax.set_title(f'峰值转速  {np.abs(v[s]).max():.2f} rad/s',loc='right',color=ink,fontsize=11,pad=12)
+    ax.set_axisbelow(True)
+    ax.grid(color='#dfe9ed',lw=.8)
+    ax.spines[:].set_visible(False)
+    ax.tick_params(length=0,pad=6,colors=ink,labelsize=10)
+    ax.set(xlim=(-.5,30.5),ylim=(-.7,25),xlabel='关节角速度绝对值 (rad/s)')
+    ax.set_xticks([0,5,10,X1,20,25,X2])
+    ax.set_yticks([0,5,10,15,Y1,Y2])
+    for drive,peak,color,label in [(False,Y2,blue,'制动或零速'),(True,Y1,amber,'同向驱动')]:
+        mask=((u[s]*v[s])>0)==drive
+        ax.scatter(abs(v[s][mask]),abs(u[s][mask]),color=color,alpha=.18,s=5,lw=0)
+        ax.plot([0,X1,X2],[peak,peak,0],color=color,lw=2.2,label=f'{label}  {peak} N·m')
+axes[0].set_ylabel('力矩绝对值 (N·m)')
+fig.legend(*axes[1].get_legend_handles_labels(), loc='upper center', bbox_to_anchor=(.5,.9), ncol=2,frameon=False,fontsize=11)
+fig.text(.05,.045,'实线为各工况的力矩上限，散点为 12 个关节施加限幅后的电机力矩。转速超过 13.5 rad/s 后，两条曲线均线性下降。',color=ink,fontsize=11)
+fig.savefig(PLOTS/'torque_speed.png',dpi=160)
