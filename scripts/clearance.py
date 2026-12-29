@@ -7,6 +7,7 @@ class MeshClearance:
     def __init__(self, model):
         self.base = model.body('base_link').id
         self.lidar, self.front, self.rear = [], [], []
+        self.shanks, self.thighs = [], []
         hulls = {}
         for geom, mesh in enumerate(model.geom_dataid):
             if mesh < 0 or model.geom_group[geom] != 2:
@@ -26,6 +27,21 @@ class MeshClearance:
                 vertices = model.mesh_vert[start:start+model.mesh_vertnum[mesh]]
                 hulls[mesh] = vertices[ConvexHull(vertices).vertices].astype(float)
             group.append((geom, hulls[mesh]))
+            if group is self.rear:
+                # calf_1 and its mirror wrap the spherical rubber foot.
+                if model.mesh(mesh).name in ('calf_0', 'calf_mirror_0'):
+                    self.shanks.append(group[-1])
+                elif body.endswith('_thigh'):
+                    self.thighs.append(group[-1])
+        assert len(self.shanks) == 2 and len(self.thighs) == 4
+        self.knees = [model.geom_bodyid[g] for g, _ in self.shanks]
+
+    def rear_heights(self, data):
+        """Lower of the two knee centers, shank meshes and thigh meshes, in m."""
+        def lowest(group):
+            return min(data.geom_xpos[g, 2] + (v @ data.geom_xmat[g, 6:9]).min()
+                       for g, v in group)
+        return data.xpos[self.knees, 2].min(), lowest(self.shanks), lowest(self.thighs)
 
     def measure(self, data):
         rotation = data.geom_xmat.reshape(-1, 3, 3)

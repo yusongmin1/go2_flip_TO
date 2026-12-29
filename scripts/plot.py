@@ -37,13 +37,13 @@ for col,(i,title) in enumerate([(400,'01    后空翻'),(2600,'02    前空翻')
     ax[0].plot(t,p,color=blue,lw=2.6)
     ax[0].set_yticks(np.arange(-360,1,90) if col==0 else np.arange(0,361,90))
     ax[0].set_ylabel('累计俯仰角 (°)',color=ink)
-    z=d['com'][s,2]
+    z=d['qpos'][s,2]
     k=z.argmax()
     ax[1].plot(t,z,color=aqua,lw=2.6)
     ax[1].scatter(t[k],z[k],c=aqua,s=32,zorder=5)
     ax[1].annotate(f'{z[k]:.3f} m',(t[k],z[k]),xytext=(15,0),textcoords='offset points',color=ink)
-    ax[1].set_ylim(.13,.64)
-    ax[1].set_ylabel('质心高度 (m)',color=ink)
+    ax[1].set_ylim(.13,.71)
+    ax[1].set_ylabel('基座高度 (m)',color=ink)
     for k,color,label in [(0,amber,'前足'),(2,blue,'后足')]:
         y=d['foot_normal_N'][s,k:k+2].sum(1)
         y=np.convolve(np.pad(y,7,mode='edge'),np.ones(15)/15,mode='valid')
@@ -76,20 +76,56 @@ for col,title in enumerate(['01    后空翻','02    前空翻']):
         a.set_xlim(-60,800)
         a.set_xticks(np.arange(0,801,100))
         a.set_ylabel(txt,color=ink)
-    for arr,o,c,l,ls in [(old,t0,'#899cad','原 200 Hz','--'),(d,t1,aqua,'新 50 Hz','-')]:
+    for arr,o,c,l,ls in [(old,t0,'#899cad','调整前','--'),(d,t1,aqua,'调整后','-')]:
         v=arr['qpos'][t+o]
         x=arr['foot_center'][t+o,:,0]
         span=50*(x[:,0]+x[:,1]-x[:,2]-x[:,3])
         for k,y in enumerate([span,100*arr['lidar_clearance'][t+o],np.rad2deg(np.arctan2(2*(v[:,3]*v[:,5]-v[:,4]*v[:,6]),1-2*(v[:,5]**2+v[:,6]**2)))]):
             ax[k].plot(t,y,color=c,lw=2.7,label=l,ls=ls)
         ax[0].scatter(150,span[210],s=45,c=c,zorder=4)
-        ax[0].annotate(f'{span[210]:.1f}',xy=(150,span[210]),xytext=(9,9 if arr is old else -18),textcoords='offset points',color=ink)
+        ax[0].annotate(f'{span[210]:.1f}',xy=(150,span[210]),xytext=(9,-18 if arr is old else 9),textcoords='offset points',color=ink)
     ax[0].set_ylim(top=80)
     ax[1].set_ylim(bottom=0)
     ax[0].legend(loc='lower right',frameon=False,ncol=2,fontsize=11)
     ax[2].set_xlabel('相对首次触地时间 (ms)',color=ink)
 fig.text(.047,.021,'圆点对应触地后 150 ms。间距为前后两对足端中心沿世界 X 轴的距离。俯仰角以水平为零，低头为正。',fontsize=11,c='#49687b')
 fig.savefig(PLOTS / 'landing.png',dpi=150)
+
+# Phase alignment uses one detected event for each motion.
+fig,axes=plt.subplots(3,2,figsize=(14,8.8),sharex='col')
+fig.subplots_adjust(left=.085,right=.974,top=.81,bottom=.12,hspace=.32,wspace=.23)
+fig.text(.045,.925,'Go2    /    基座与后腿离地高度',fontsize=22,c=ink,weight='bold')
+for col,(title,zero,t) in enumerate([
+        ('后空翻蹬地','前足离地',np.arange(-200,151)),
+        ('前空翻缓冲','后足触地',np.arange(0,351))]):
+    k=0 if col==0 else 2
+    ax=axes[:,col]
+    ax[0].set_title(title,loc='left',fontsize=17,pad=14,color=ink)
+    ax[0].set_title('0 ms  为'+zero,loc='right',fontsize=12,pad=14,color=ink)
+    for j,txt in enumerate(['基座高度 (cm)','后膝中心高度 (cm)','后小腿连杆间隙 (mm)']):
+        a=ax[j]
+        a.set_ylabel(txt,color=ink)
+        a.set_xlim(t[0],t[-1])
+        a.grid(axis='y',color='#dfe9ed',lw=.8)
+        a.spines[['top','left','right']].set_visible(False)
+        a.tick_params(length=0,pad=5,colors=ink,labelsize=10)
+        a.set_ylim(0,[58,23,28][j])
+        a.axvline(0,ls=':',c=ink,lw=1)
+        for arr,o,color,label,style in [(old,previous[col,k],blue,'调整前','--'),
+                                        (d,events[col,k],aqua,'调整后','-')]:
+            y=[100*arr['qpos'][o+t,2],100*arr['rear_knee_height'][o+t],
+               1000*arr['rear_shank_clearance'][o+t]][j]
+            a.plot(t,y,lw=2.5,c=color,ls=style,label=label)
+            idx=np.argmin(y)
+            a.scatter(t[idx],y[idx],s=38,c=color,zorder=4)
+            offset=20 if (col==1 and j==2) else 10
+            a.annotate(f'{y[idx]:.1f}',(t[idx],y[idx]),xytext=(5,offset if arr is d else -13),
+                       textcoords='offset points',color=color,fontsize=11,weight='bold')
+    ax[-1].set_xlabel('相对时间 (ms)',color=ink)
+fig.legend(*axes[0,0].get_legend_handles_labels(),ncol=2,frameon=False,loc='upper right',
+           bbox_to_anchor=(.98,.968),fontsize=14)
+fig.text(.046,.026,'两版均为 50 Hz 规划，按 1 ms 仿真结果取样。圆点为各窗口内最低值，后膝和小腿均取左右两侧的较低值。',fontsize=11,color=ink)
+fig.savefig(PLOTS/'rear_clearance.png',dpi=150)
 
 # Align joint and actuator order before comparing torque with shaft velocity.
 from motor import X1, X2, Y1, Y2

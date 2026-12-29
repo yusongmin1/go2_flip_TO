@@ -18,11 +18,11 @@ with np.load(TRAJECTORY) as f:
     events=phases(f['foot_normal_N'])
     feet=f['foot_center']
     lidar=f['lidar_clearance']
-    q,com,pitch=(f[k] for k in ['qpos','com','pitch'])
+    q,pitch,shank=(f[k] for k in ['qpos','pitch','rear_shank_clearance'])
 cam=mj.MjvCamera()
 def camera(slow):
-    cam.lookat[:]=[-.144,0,.426 if slow else .394]
-    cam.distance=2.17 if slow else 2.36
+    cam.lookat[:]=[-.144,0,.49 if slow else .47]
+    cam.distance=2.32 if slow else 2.46
     cam.azimuth=90 if slow else 120
     cam.elevation=-5 if slow else -16
 def project(p):
@@ -67,21 +67,19 @@ def overlay(frame,idx,front):
     label(74,80,'GO2     /     50 Hz 规划     •     0.25×',31,mint)
     label(70,162,title,63)
     label(74,252,phase,42,white,False)
-    for y,col,txt in [(902,mint,'整机质心'),(970,gold,'雷达中心')]:
+    for y,col,txt in [(902,mint,'基座中心'),(970,gold,'雷达中心')]:
         dr.line((77,y,146,y),col,5)
         dr.ellipse((104,y-9,122,y+9),fill=col)
         label(174,y,txt,33)
-    label(1840,88,'质心高度',34,white,False,'rm')
-    label(1840,164,f'{com[idx,2]:.3f} m',63,mint,True,'rm')
+    label(1840,88,'基座高度',34,white,False,'rm')
+    label(1840,164,f'{q[idx,2]:.3f} m',63,mint,True,'rm')
     label(1840,277,'累计俯仰角',34,white,False,'rm')
     angle=round(np.rad2deg(pitch[idx]-pitch[start]))
     label(1840,353,f'{angle:+d}°',64,white,True,'rm')
     label(1840,465,'雷达离地间隙',34,white,False,'rm')
     label(1840,534,f'{100*lidar[idx]:.1f} cm',53,gold,True,'rm')
-    if idx>=stops[3]:
-        length=100*(feet[idx,:2,0].mean()-feet[idx,2:,0].mean())
-        label(1840,646,'前后足间距',34,white,False,'rm')
-        label(1840,715,f'{length:.1f} cm',53,white,True,'rm')
+    label(1840,646,'后小腿连杆离地',34,white,False,'rm')
+    label(1840,715,f'{1000*shank[idx]:.1f} mm',53,white,True,'rm')
     label(1840,970,f'{(idx-start)/1000:.3f} s',42,white,True,'rm')
     return np.asarray(im)
 def draw(idx,mode):
@@ -93,7 +91,7 @@ def draw(idx,mode):
 if __name__=='__main__':
     mode=sys.argv[1]
     camera(mode!='normal')
-    center=project(com)
+    center=project(q[:,:3])
     fore=project(feet[:,1]); hind=project(feet[:,3])
     tip=[]
     for row in q:

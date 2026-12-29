@@ -36,7 +36,9 @@ def dynamics(back,cl,sep):
         feet.extend([pt[0],foot[1]-.022])
         knees.append(knee)
         reach.append([s*.1934,s*.1934-.213*c.sin(u-p),s*.1934-.213*(c.sin(u-p)+c.sin(l-p))])
-        gaps.extend([knee[1]-(.031 if back else .056),h[1]-.069,(knee+R(l,.02,-.18))[1]-.016])
+        # Keep the hind knee above the floor while the shank rotates about the paw.
+        knee_min_z = (.031,.107)[k] if back else (.056,.128)[k]
+        gaps.extend([knee[1]-knee_min_z,h[1]-.069,(knee+R(l,.02,-.18))[1]-.016])
     # Radius 47 mm. Reserve additional space for tracking errors in 3D.
     min_center = cl+.047
     gaps.extend([(b+R(p,.293,-.06))[1]-min_center,(b+R(p,.335,.055))[1]-.012,
@@ -56,22 +58,22 @@ def solve(name):
     n=round(1.5*PLAN_HZ)+1
     i=np.arange(n)
     # Event indices on the 20 ms grid.
-    phase=(18,28,45,50) if back else (18, 30, 44, 50)
+    phase=(18, 27, 45, 50) if back else (18, 28, 45, 50)
     release,launch,land,recover=phase
     approach=.067
     mu=.82
     cl,sep=(.103,.120) if back else (.097,.138)
-    fac=.98 if back else 0.95  # reserve for tracking
-    bridge=[.27,.032,.68,-1.9,1.26,-1.71]
+    fac=.98 if back else .965  # reserve for tracking
+    bridge=[0.31,.018,0.61,-1.6,1.1,-1.55]
     # pose targets drawn from phase landmarks. Angles around Y in radians.
-    rest=[0,.293,0,.88,-1.77,.88,-1.77]
+    rest=[0,.32,0,.88,-1.77,.88,-1.77]
     # Wide catch: keep the front paws ahead of the shoulders and rear paws behind the pelvis.
 
     if back:
         end=[-.37,bridge[0],bridge[1]-2*np.pi,*bridge[2:]]
     else:
         rest=[0,*bridge]
-        end=[.39,.28,2*np.pi,.68,-1.56,1.12,-1.8]
+        end=[.39,.32,2*np.pi,.68,-1.56,1.12,-1.8]
     if back:
         keys=[[27,.015,.232,.06,1,-2,1,-2],[35,-.045,.27,-.1,.58,-1.55,.83,-2],
               [46,-.128,.37,-.97,.15,-1.8,1.62,-2],
@@ -104,6 +106,8 @@ def solve(name):
     A=(c.horzcat(dQ,0*dQ[:,0])/dt-V)/dt
     D,U,P,G=dynamics(back,cl,sep).map(n)(Q,V+.5*dt*A,A,F)
     opt.subject_to(D==0)
+    opt.subject_to(Q[1,:]>=(.250 if back else .256))
+
     opt.subject_to(c.vec(G)>=0)
     opt.subject_to(Q[0,0]==0)
     opt.subject_to(V[:,1]==0)
@@ -194,6 +198,8 @@ def solve(name):
         # Extra LiDAR clearance while the front legs absorb the landing.
         sl = slice(recover-1,62)
         opt.subject_to(Q[1,sl]-.293*c.sin(Q[2,sl])-.060*c.cos(Q[2,sl])>=.211)
+    # Reward additional height through flight.
+    cost+=13000*(Q[1,35]-.66)**2
     opt.minimize(cost)
     warm=np.load(DATA/(name+'_seed.npz'))
     opt.set_initial(Q,warm['q'].T)
