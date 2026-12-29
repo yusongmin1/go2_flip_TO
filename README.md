@@ -1,9 +1,18 @@
 # Go2 前后空翻 · 50 Hz 轨迹优化（TO）
 
-| 动作 | 原始规划 | 12 关节表格 | 规划回放 | 关节角速度 |
-| --- | --- | --- | --- | --- |
-| 前空翻 | [front_opt.npz](data/front_opt.npz) | [CSV](results/frontflip/frontflip_plan.csv) | [视频](results/frontflip/frontflip_plan.mp4) | [曲线](results/plots/frontflip_joint_velocity.png) |
-| 后空翻 | [back_opt.npz](data/back_opt.npz) | [CSV](results/backflip/backflip_plan.csv) | [视频](results/backflip/backflip_plan.mp4) | [曲线](results/plots/backflip_joint_velocity.png) |
+两段动作均先原速播放，再以 **0.25×** 慢放。点击下方预览可打开 1080p 视频，暂停或拖动进度查看起跳、腾空与落地。
+
+| 前空翻 | 后空翻 |
+| :---: | :---: |
+| [![Go2 前空翻原速与慢放](docs/frontflip.gif)](https://cdn.jsdelivr.net/gh/yusongmin1/go2_flip_TO@1be82d4243c2f1336bb3dc89fc1fe8fe26b2f857/results/frontflip/frontflip_plan.mp4) | [![Go2 后空翻原速与慢放](docs/backflip.gif)](https://cdn.jsdelivr.net/gh/yusongmin1/go2_flip_TO@1be82d4243c2f1336bb3dc89fc1fe8fe26b2f857/results/backflip/backflip_plan.mp4) |
+| [▶ 播放前空翻](https://cdn.jsdelivr.net/gh/yusongmin1/go2_flip_TO@1be82d4243c2f1336bb3dc89fc1fe8fe26b2f857/results/frontflip/frontflip_plan.mp4) · [下载 MP4](results/frontflip/frontflip_plan.mp4?raw=true) | [▶ 播放后空翻](https://cdn.jsdelivr.net/gh/yusongmin1/go2_flip_TO@1be82d4243c2f1336bb3dc89fc1fe8fe26b2f857/results/backflip/backflip_plan.mp4) · [下载 MP4](results/backflip/backflip_plan.mp4?raw=true) |
+
+## 轨迹数据与曲线
+
+| 动作 | 原始规划 | 12 关节表格 | 关节角速度 |
+| --- | --- | --- | --- |
+| 前空翻 | [front_opt.npz](data/front_opt.npz) | [CSV](results/frontflip/frontflip_plan.csv) | [曲线](results/plots/frontflip_joint_velocity.png) |
+| 后空翻 | [back_opt.npz](data/back_opt.npz) | [CSV](results/backflip/backflip_plan.csv) | [曲线](results/plots/backflip_joint_velocity.png) |
 
 [离线交互图](results/plots/joint_velocity.html) 可切换动作、按节点读数，或放大局部 400 ms。两段动作各长 1.50 秒，间隔 20 ms，包含首尾共 76 个规划节点。视频、表格和曲线都来自同一组规划节点。
 
