@@ -1,4 +1,4 @@
-"""Paths shared by the Go2 planning, simulation and rendering scripts."""
+"""Paths shared by the Go2 planning, plotting and rendering scripts."""
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]

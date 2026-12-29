@@ -1,0 +1,116 @@
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Go2 空翻 | 12 个关节规划角速度</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0 auto;max-width:1580px;padding:18px 3%;font:14px system-ui,"Noto Sans CJK SC",sans-serif;color:#112f46;font-variant-numeric:tabular-nums}
+header,nav,section,.title{display:flex;align-items:center;gap:12px;flex-wrap:wrap}
+header,.title{justify-content:space-between}
+h1{font-size:24px;margin:0}
+button{font:inherit;cursor:pointer;background:#fff;color:#24465d;border:1px solid #cedae2;padding:6px 14px;border-radius:6px}
+button:hover{border-color:#007d74}
+button[aria-pressed=true]{background:#112f46;color:white;border-color:#112f46}
+section{margin:14px 0 8px;padding:12px;background:#f1f6f9;border-radius:8px;position:sticky;top:0;z-index:2}
+output{min-width:8em;font-weight:700;font-size:16px}
+input{flex:1;min-width:125px;accent-color:#007d74;cursor:pointer}
+p{color:#50697e;margin:10px 0}
+main{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:14px 24px}
+article{min-width:0}
+.title{font-weight:650;gap:4px}
+b{font-size:16px}
+canvas{display:block;width:100%;height:clamp(100px,15vh,180px);cursor:crosshair;touch-action:pan-y}
+@media(max-width:960px){main{grid-template-columns:1fr}body{font-size:13px}section{gap:6px}button{padding:5px 8px}canvas{height:150px}}
+</style>
+<header><h1>Go2　空翻规划角速度　50 Hz</h1>
+<nav><button id="front">前空翻</button><button id="back">后空翻</button></nav></header>
+<section>
+<output id="stamp"></output><input type="range" id="time" min="0" step="1" aria-label="规划节点">
+<button id="lift">离地</button><button id="land">触地</button>
+<button id="peak">最大转速</button><button id="zoom">局部放大</button>
+</section>
+<p>每段 76 个规划节点，间隔 20 ms。角速度单位为 rad/s，时间单位为秒。拖动时间轴或在图内移动指针同步读数。浅绿色标记腾空段，空心圆标记各关节的最大绝对值。</p>
+<main></main>
+<p>数据来自矢状面轨迹规划。左右腿对称，髋侧摆固定为零。选中时间轴后可用左右方向键逐节点查看。</p>
+<script>
+const data=__MOTION_DATA__;
+const el=id=>document.getElementById(id), slider=el('time');
+const sec=i=>(i/data.hz).toFixed(2);
+let motion, peak, left, right, zoom=false;
+const charts=[];
+for(const [leg,label] of Object.entries(data.legs)){
+  for(const [joint,title] of Object.entries(data.joints)){
+    const a=document.createElement('article'), j=charts.length;
+    a.innerHTML='<div class="title"><span>'+label+' · '+title+'　'+leg+'_'+joint+'</span><b></b></div><canvas></canvas>';
+    a.querySelector('span').style.color=data.colors[j%3];
+    document.querySelector('main').append(a);
+    const canvas=a.querySelector('canvas');
+    function point(e){
+      const rect=canvas.getBoundingClientRect();
+      const f=Math.max(0,Math.min(1,(e.clientX-rect.left-32)/(rect.width-51)));
+      slider.value=Math.round(left+f*(right-left)); draw();
+    }
+    canvas.onpointerdown=point;
+    canvas.onpointermove=point;
+    charts.push({canvas,readout:a.querySelector('b')});
+  }
+}
+function bounds(){
+  const t=+slider.value,end=+slider.max;
+  left=zoom?Math.max(0,Math.min(t-10,end-20)):0;
+  right=zoom?left+20:end;
+}
+function draw(){
+  const t=+slider.value;
+  el('stamp').textContent=sec(t)+' s　'+(t<motion.lift?'起跳前':t<motion.land?'腾空':'落地后');
+  charts.forEach(({canvas,readout},j)=>{
+    const v=motion.v[j],col=j%3,lim=data.limits[col],color=data.colors[col];
+    readout.textContent=(v[t]>0?'+':'')+v[t].toFixed(2);
+    const w=canvas.clientWidth,h=canvas.clientHeight,r=window.devicePixelRatio||1;
+    canvas.width=w*r;canvas.height=h*r;
+    const c=canvas.getContext('2d');c.scale(r,r);
+    const x=i=>32+(i-left)*(w-51)/(right-left),y=n=>10+(1-n/lim)*(h-33)/2;
+    function line(a,b,d,e,color){c.strokeStyle=color;c.beginPath();c.moveTo(a,b);c.lineTo(d,e);c.stroke()}
+    c.font='11px sans-serif';c.fillStyle='#dff3ed';
+    const a=x(Math.max(motion.lift,left)),b=x(Math.min(motion.land,right));
+    if(a<b)c.fillRect(a,10,b-a,h-33);
+    c.fillStyle='#50697e';c.textAlign='right';
+    for(const n of [-lim,0,lim]){
+      line(32,y(n),w-19,y(n),n?'#e1e9ef':'#99b0bf');c.fillText(n,27,y(n)+4);
+    }
+    c.textAlign='center';
+    for(let i=left;i<=right;i+=zoom?5:15){
+      line(x(i),10,x(i),h-23,'#dce6ec');c.fillText(zoom?sec(i):(i/data.hz).toFixed(1),x(i),h-6);
+    }
+    c.strokeStyle=color;c.lineWidth=1.45;c.beginPath();
+    for(let i=left;i<=right;i++)c.lineTo(x(i),y(v[i]));
+    c.stroke();
+    line(x(t),10,x(t),h-23,'#112f46');
+    function dot(i,fill,stroke,radius){
+      c.fillStyle=fill;c.strokeStyle=stroke;c.beginPath();c.arc(x(i),y(v[i]),radius,0,2*Math.PI);c.fill();c.stroke();
+    }
+    const k=motion.peaks[j];
+    if(col)for(let i=left;i<=right;i++)dot(i,color,color,zoom?1.9:0.8);
+    if(col&&k>=left&&k<=right)dot(k,'white',color,4.4);
+    dot(t,color,'white',3.8);
+  });
+}
+function seek(t){slider.value=t; bounds(); draw()}
+function select(name){
+  motion=data[name];slider.max=motion.v[0].length-1;
+  for(const key of ['front','back'])el(key).setAttribute('aria-pressed',key===name);
+  for(const [id,label] of [['lift','离地'],['land','触地']])el(id).textContent=label+' '+sec(motion[id]);
+  const maxima=motion.peaks.map((k,j)=>Math.abs(motion.v[j][k]));
+  peak=motion.peaks[maxima.indexOf(Math.max(...maxima))];
+  seek(peak);
+}
+for(const name of ['front','back'])el(name).onclick=()=>select(name);
+for(const id of ['lift','land'])el(id).onclick=()=>seek(motion[id]);
+el('peak').onclick=()=>seek(peak);
+el('zoom').onclick=()=>{zoom=!zoom;el('zoom').textContent=zoom?'查看全程':'局部放大';bounds();draw()};
+slider.oninput=()=>seek(+slider.value);
+window.onresize=draw;
+select('front');
+</script>
+</html>

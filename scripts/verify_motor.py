@@ -1,4 +1,4 @@
-"""Compare the saved rollout against a local go2_rl_lab deployment checkout."""
+"""Compare the TO nodes against a local go2_rl_lab deployment checkout."""
 import argparse
 from importlib.util import module_from_spec, spec_from_file_location
 from pathlib import Path
@@ -6,7 +6,7 @@ from pathlib import Path
 import numpy as np
 
 from motor import PLAN_HZ, X1, X2, Y1, Y2, check
-from paths import DATA, MOTIONS, result
+from paths import DATA, MOTIONS
 
 
 def verify(lab):
@@ -26,33 +26,10 @@ def verify(lab):
                         +plan['force'][:,1::2]*np.cos(plan['q'][:,2:3]))
         effort = np.c_[tau, hip]
         speed = np.c_[omega, np.zeros_like(hip)]
+        check(effort, speed)
         expected = reference.clip_torque_speed(effort, speed, cfg)
         np.testing.assert_allclose(effort, expected, atol=1e-6, rtol=0)
         print(name, len(tau), 'planner nodes passed')
-        with np.load(result(name,'_1khz.npz')) as d, np.load(result(name,'_50hz.npz')) as cmd:
-            verify_motion(reference,cfg,name,d,cmd)
-
-
-def verify_motion(reference,cfg,name,d,cmd):
-    np.testing.assert_allclose(np.diff(cmd['time']), 1/PLAN_HZ)
-    np.testing.assert_array_equal(cmd['joint_names'],d['joint_names'])
-    order = [list(d['joint_names']).index(name+'_joint') for name in d['actuator_names']]
-    indices = np.searchsorted(d['time'],cmd['time'])
-    np.testing.assert_array_equal(cmd['applied_torque'][:,order],d['ctrl'][indices])
-    # Reconstruct every pre-saturation request from the held 50 Hz commands.
-    idx = np.searchsorted(cmd['time'],d['time'],side='right')-1
-    w = d['qvel'][:,6:]
-    raw = (cmd['feedforward'][idx]
-           + cmd['kp'][idx,None]*(cmd['position_target'][idx]-d['qpos'][:,7:])
-           + cmd['kd'][idx,None]*(cmd['velocity_target'][idx]-w))
-    expected = reference.clip_torque_speed(raw, w, cfg)[:,order]
-    check(d['ctrl'],w[:,order])
-    delta = np.abs(expected-d['ctrl'])
-    print('Control samples:', len(delta), 'maximum absolute difference (Nm):',delta.max())
-    np.testing.assert_allclose(d['ctrl'],expected,atol=1e-10,rtol=0)
-    print(name,'peak speed (rad/s):',np.abs(w).max(),
-          'peak torque (Nm):',np.abs(d['ctrl']).max(),
-          'samples clipped:',np.count_nonzero((np.abs(raw[:,order]-expected)>1e-8).any(axis=1)))
 
 
 if __name__ == '__main__':

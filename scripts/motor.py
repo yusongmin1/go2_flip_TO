@@ -1,4 +1,4 @@
-"""Go2HV envelope shared by the 50 Hz planner and the MuJoCo inner loop.
+"""Go2HV envelope for the 50 Hz trajectory optimizer.
 
 Parameters from go2_rl_lab-lab3.0/deploy/deploy_mujoco/config.yaml (motor).
 The training asset uses the same four values for all twelve actuators.
@@ -14,11 +14,6 @@ def limit(effort, velocity):
     """Inputs must use the same joint order. Zero speed uses Y2."""
     peak = np.where(effort * velocity > 0., Y1, Y2)
     return peak * np.clip((X2 - np.abs(velocity)) / (X2 - X1), 0., 1.)
-
-
-def clip(effort, velocity):
-    bound = limit(effort, velocity)
-    return np.clip(effort, -bound, bound)
 
 
 def check(effort, velocity):
