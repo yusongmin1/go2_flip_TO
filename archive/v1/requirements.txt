@@ -1,0 +1,7 @@
+mujoco==3.11.0
+numpy==2.2.5
+scipy==1.15.2
+casadi==3.7.0
+Pillow==13.0.0
+opencv-python==5.0.0.93
+matplotlib==3.10.1
